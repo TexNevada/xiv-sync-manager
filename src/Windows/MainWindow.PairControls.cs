@@ -53,10 +53,10 @@ public sealed partial class MainWindow
             : "Pause this provider route. The manager saves its restoration record before dispatch.");
     }
 
-    private void DrawPairProfile(PairSnapshot pair)
+    private void DrawPairProfile(PairSnapshot pair, float width = 0)
     {
         using (ImRaii.Disabled(!pair.Profile.CanOpen))
-            if (ImGui.Button("Open##pairProfile")) plugin.Coordinator.OpenProfile(pair);
+            if (ImGui.Button("Open##pairProfile", new Vector2(width, 0))) plugin.Coordinator.OpenProfile(pair);
         Tooltip(plugin.Coordinator.ProfileErrorFor(pair) ?? pair.Profile.Description);
     }
 
@@ -69,13 +69,10 @@ public sealed partial class MainWindow
             using var id = ImRaii.PushId(kind.ToString());
             var on = !pair.Media.Disabled.HasFlag(kind);
             var label = kind == MediaKind.Sounds ? "Sound" : kind == MediaKind.Vfx ? "VFX" : "Animations";
-            var color = on ? Palette.GoodFill : Palette.WarnFill;
             using (ImRaii.Disabled(!coordinator.CanChangeMedia(pair)))
-            using (ImRaii.PushColor(ImGuiCol.Button, color))
-            using (ImRaii.PushColor(ImGuiCol.Text, Palette.FillText))
-                if (ImGui.Button($"{label}: {(pair.Media.CanEdit ? on ? "On" : "Off" : "N/A")}"))
+                if (MediaToggle(kind, pair.Media.CanEdit ? on : null))
                     coordinator.SetMedia([pair], kind, on);
-            Tooltip(coordinator.MediaErrorFor(pair) ?? (!pair.Media.CanEdit ? pair.Media.Description
+            Tooltip(coordinator.MediaErrorFor(pair) ?? (!pair.Media.CanEdit ? $"{label}: N/A. {pair.Media.Description}"
                 : coordinator.IsPending(pair) ? "Wait for pending changes."
                 : $"{(on ? "Disable" : "Enable")} {label} for this provider account. Individual settings can override shell defaults."
                     + (pair.Media.OtherDisabled.HasFlag(kind) ? " The other player also disables this type; you cannot remove their restriction." : "")));

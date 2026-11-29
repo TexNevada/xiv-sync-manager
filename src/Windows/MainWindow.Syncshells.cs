@@ -74,12 +74,11 @@ public sealed partial class MainWindow
         }
 
         var style = ImGui.GetStyle();
-        var pauseWidth = Math.Max(ImGui.GetFrameHeight(), ShellButtonWidth("Unavailable"));
-        var profileWidth = Math.Max(pauseWidth, ShellButtonWidth("Opening…"));
+        var pauseWidth = ImGui.GetFrameHeight();
+        var profileWidth = ShellButtonWidth("Opening…");
         var serviceWidth = ImGui.GetFrameHeight() + style.ItemSpacing.X
             + Syncshells.ProviderOrder.Max(provider => ImGui.CalcTextSize(ShellServiceName(provider)).X);
-        var mediaWidth = ShellMediaWidth("Sound") + ShellMediaWidth("VFX") + ShellMediaWidth("Animations")
-            + 2 * style.ItemSpacing.X;
+        var mediaWidth = MediaToggleWidth;
         var recoveryWidth = 3 * ImGui.GetFrameHeight() + 2 * style.ItemSpacing.X;
         var minimumWidth = serviceWidth + ImGui.CalcTextSize("Syncshells").X
             + pauseWidth + mediaWidth + profileWidth + recoveryWidth + 12 * style.CellPadding.X;
@@ -156,8 +155,7 @@ public sealed partial class MainWindow
         void DrawMedia(SyncshellControl control)
         {
             var state = row[control].Value switch { true => "On", false => "Off", null => "—" };
-            DrawShellControl(row, control, $"{Syncshells.Label(control)}: {state}", pending, now,
-                new Vector2(ShellMediaWidth(Syncshells.Label(control)), 0));
+            DrawShellControl(row, control, $"{Syncshells.Label(control)}: {state}", pending, now);
         }
     }
 
@@ -210,7 +208,7 @@ public sealed partial class MainWindow
             ImGui.TableSetColumnIndex(3);
             DrawPairMedia(pair);
             ImGui.TableSetColumnIndex(4);
-            DrawPairProfile(pair);
+            DrawPairProfile(pair, ShellButtonWidth("Opening…"));
             ImGui.TableSetColumnIndex(5);
             DrawPairRecovery(pair);
         }
@@ -232,18 +230,19 @@ public sealed partial class MainWindow
 
         using (ImRaii.Disabled(pending != null || anotherProfileOpening || unavailable))
         {
-            using var colors = ImRaii.PushColor(ImGuiCol.Text, Palette.FillText, media && setting.Value.HasValue);
-            if (media && setting.Value is { } on)
-            {
-                var color = on ? Palette.GoodFill : Palette.WarnFill;
-                colors.Push(ImGuiCol.Button, color)
-                    .Push(ImGuiCol.ButtonHovered, color + new Vector4(0.08f, 0.08f, 0.08f, 0))
-                    .Push(ImGuiCol.ButtonActive, color + new Vector4(0.04f, 0.04f, 0.04f, 0));
-            }
-            var clicked = pause && !busy && !unavailable
-                ? ImGuiComponents.IconButton("action", setting.Value == true ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause,
-                    new Vector2(ImGui.GetFrameHeight(), ImGui.GetFrameHeight()))
-                : ImGui.Button($"{label}###action", size);
+            var clicked = media
+                ? MediaToggle(control switch
+                    {
+                        SyncshellControl.Sound => MediaKind.Sounds,
+                        SyncshellControl.Vfx => MediaKind.Vfx,
+                        _ => MediaKind.Animations,
+                    }, unavailable ? null : setting.Value)
+                : pause
+                    ? ImGuiComponents.IconButton("action", busy ? FontAwesomeIcon.Hourglass
+                        : unavailable ? FontAwesomeIcon.Ban
+                        : setting.Value == true ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause,
+                        new Vector2(ImGui.GetFrameHeight(), ImGui.GetFrameHeight()))
+                    : ImGui.Button($"{label}###action", size);
             if (clicked)
             {
                 if (pause && setting.Value == false)
@@ -299,7 +298,6 @@ public sealed partial class MainWindow
     private static string ShellServiceName(SyncProvider provider) => provider == SyncProvider.Lightless ? "Lightless" : provider.DisplayName();
     private static string ShellSingleLine(string text) => text.Replace('\r', ' ').Replace('\n', ' ');
     private static float ShellButtonWidth(string label) => ImGui.CalcTextSize(label).X + 2 * ImGui.GetStyle().FramePadding.X;
-    private static float ShellMediaWidth(string label) => Math.Max(ShellButtonWidth($"{label}: Off…"), ShellButtonWidth($"{label}: On…"));
 
     private static void ShellSameLineIfFits(string label)
     {
