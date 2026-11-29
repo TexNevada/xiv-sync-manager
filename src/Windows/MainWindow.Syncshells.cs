@@ -33,7 +33,9 @@ public sealed partial class MainWindow
             var visible = syncshells.IsVisible(provider);
             var label = $"{provider.DisplayName()}: {(visible ? "On" : "Off")}";
             if (!firstFilter) ShellSameLineIfFits(label);
-            using (ImRaii.PushColor(ImGuiCol.Button, ImGui.GetStyle().Colors[(int)(visible ? ImGuiCol.HeaderActive : ImGuiCol.FrameBg)]))
+            var fill = visible ? Palette.GoodFill : Palette.NeutralFill;
+            using (ImRaii.PushColor(ImGuiCol.Button, fill).Push(ImGuiCol.ButtonHovered, UiPalette.Hovered(fill))
+                       .Push(ImGuiCol.ButtonActive, UiPalette.Active(fill)).Push(ImGuiCol.Text, Palette.FillText))
                 if (ImGui.Button($"{label}###filter")) syncshells.Toggle(provider);
             Tooltip(visible ? "Hide this provider's rows." : "Show this provider's rows.");
             firstFilter = false;
@@ -114,6 +116,9 @@ public sealed partial class MainWindow
         var provider = row.Key.Provider.DisplayName();
         var shellTooltip = $"{row.Name}\n{provider} • Shell ID: {row.Key.Gid}";
         ImGui.TableNextRow();
+        // Tint shell rows so expanded members read as nested under them.
+        var headerBg = ImGui.GetStyle().Colors[(int)ImGuiCol.TableHeaderBg];
+        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg1, ImGui.GetColorU32(headerBg with { W = headerBg.W * 0.6f }));
         ImGui.TableNextColumn();
         if (ImGui.ArrowButton("members", expanded ? ImGuiDir.Down : ImGuiDir.Right))
         {
@@ -174,11 +179,24 @@ public sealed partial class MainWindow
             var pair = current.GetValueOrDefault(member.Uid);
             if (pair != null && !ReferenceEquals(pair.Pair, member.Pair)) pair = null;
             ImGui.TableNextRow();
-            ImGui.TableSetColumnIndex(0);
-            if (pair != null) ImGui.TextDisabled(PairState(pair));
             ImGui.TableSetColumnIndex(1);
+            ImGui.AlignTextToFramePadding();
+            ImGui.Indent(ImGui.GetStyle().IndentSpacing);
             ImGui.TextUnformatted(ShellSingleLine(pair?.CharacterName ?? member.Label));
             Tooltip($"{member.Label}\nNative UID: {member.Uid}");
+            if (pair != null)
+            {
+                var state = PairState(pair);
+                ImGui.SameLine();
+                using (ImRaii.PushColor(ImGuiCol.Text, state switch
+                       {
+                           "Nearby" or "Online" => Palette.GoodText,
+                           "Paused" => Palette.WarnText,
+                           _ => ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled],
+                       }))
+                    ImGui.TextUnformatted($"· {state}");
+            }
+            ImGui.Unindent(ImGui.GetStyle().IndentSpacing);
             if (pair == null)
             {
                 ImGui.TableSetColumnIndex(2);
