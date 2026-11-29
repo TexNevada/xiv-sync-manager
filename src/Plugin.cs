@@ -39,7 +39,6 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private const string CommandAlias = "/xsm";
     private readonly WindowSystem windows = new("XIV Sync Manager");
     private readonly MainWindow mainWindow;
-    private readonly SettingsWindow settingsWindow;
     public Configuration Configuration { get; }
     public SyncCoordinator Coordinator { get; }
 
@@ -69,9 +68,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
         Coordinator = new(Configuration);
         mainWindow = new(this);
-        settingsWindow = new(this);
         windows.AddWindow(mainWindow);
-        windows.AddWindow(settingsWindow);
         PluginInterface.UiBuilder.Draw += DrawWindows;
         PluginInterface.UiBuilder.OpenMainUi += ToggleMainUi;
         PluginInterface.UiBuilder.OpenConfigUi += ToggleSettingsUi;
@@ -103,7 +100,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             CommandManager.RemoveHandler(CommandName);
             CommandManager.RemoveHandler(CommandAlias);
             windows.RemoveAllWindows();
-            settingsWindow.Dispose();
+            mainWindow.Dispose();
         }).ConfigureAwait(false);
         try { await Coordinator.StopAsync().ConfigureAwait(false); }
         catch (Exception exception) { Log.Warning(exception, "[Lifecycle] Cleanup failed; saved restoration records will be retried on reload."); }
@@ -113,7 +110,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
     private void DrawWindows()
     {
-        if (!mainWindow.IsOpen && !settingsWindow.IsOpen) return;
+        if (!mainWindow.IsOpen) return;
         lock (Coordinator.SyncRoot)
         {
             using var theme = ThemeCatalog.Push(Configuration.Theme);
@@ -129,5 +126,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
     public void ToggleMainUi() => mainWindow.Toggle();
 
-    public void ToggleSettingsUi() => settingsWindow.Toggle();
+    public void ToggleSettingsUi()
+    {
+        if (mainWindow.IsOpen) mainWindow.IsOpen = false;
+        else mainWindow.OpenSettings();
+    }
 }

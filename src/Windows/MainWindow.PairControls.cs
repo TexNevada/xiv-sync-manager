@@ -69,10 +69,10 @@ public sealed partial class MainWindow
             using var id = ImRaii.PushId(kind.ToString());
             var on = !pair.Media.Disabled.HasFlag(kind);
             var label = kind == MediaKind.Sounds ? "Sound" : kind == MediaKind.Vfx ? "VFX" : "Animations";
-            var color = on ? new Vector4(0.1f, 0.4f, 0.18f, 1) : new Vector4(0.42f, 0.28f, 0.06f, 1);
+            var color = on ? Palette.GoodFill : Palette.WarnFill;
             using (ImRaii.Disabled(!coordinator.CanChangeMedia(pair)))
             using (ImRaii.PushColor(ImGuiCol.Button, color))
-            using (ImRaii.PushColor(ImGuiCol.Text, Vector4.One))
+            using (ImRaii.PushColor(ImGuiCol.Text, Palette.FillText))
                 if (ImGui.Button($"{label}: {(pair.Media.CanEdit ? on ? "On" : "Off" : "N/A")}"))
                     coordinator.SetMedia([pair], kind, on);
             Tooltip(coordinator.MediaErrorFor(pair) ?? (!pair.Media.CanEdit ? pair.Media.Description
@@ -93,13 +93,12 @@ public sealed partial class MainWindow
         ImGui.SameLine();
         var cycleReason = coordinator.CycleUnavailableReason(pair);
         using (ImRaii.Disabled(cycleReason != null))
-            if (ImGuiComponents.IconButton("cycle", FontAwesomeIcon.PlayCircle)) coordinator.CyclePauseState(pair);
+            if (ImGuiComponents.IconButton("cycle", FontAwesomeIcon.ExchangeAlt)) coordinator.CyclePauseState(pair);
         Tooltip(cycleReason ?? "Cycle pause state using the native action: temporarily pause, then resume this route. Existing pauses are protected.");
         if (coordinator.ActionErrorFor(pair) is { } error)
         {
             ImGui.SameLine();
-            ImGui.TextUnformatted("!");
-            Tooltip(error);
+            WarningIcon(error);
         }
     }
 }
