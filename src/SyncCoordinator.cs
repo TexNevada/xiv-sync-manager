@@ -673,7 +673,7 @@ public sealed partial class SyncCoordinator
     }
 
     public bool IsRetrying(PairSnapshot pair) => retryFailures.TryGetValue(pair.Key, out var failures)
-        && failures is > 0 and <= MaxAutomaticRetries && !configuration.AutomaticExceptions.Contains(pair.Key)
+        && failures > 0 && !configuration.AutomaticExceptions.Contains(pair.Key)
         && !stalledOperations.Contains(pair.Key);
     public string? ErrorFor(PairSnapshot pair) => IsRetrying(pair) ? null : errors.GetValueOrDefault(pair.Key);
 
