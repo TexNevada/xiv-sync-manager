@@ -9,30 +9,6 @@ namespace XivSyncManager.Windows;
 
 public sealed partial class MainWindow
 {
-    private readonly HashSet<string> expandedCharacters = [];
-
-    private void DrawSyncListRoute(PairSnapshot pair)
-    {
-        using var id = ImRaii.PushId(pair.Key);
-        ImGui.TableNextRow(ImGuiTableRowFlags.None, ImGui.GetFrameHeight() + 2 * ImGui.GetStyle().CellPadding.Y);
-        ImGui.TableSetColumnIndex(0);
-        if (!ImGui.IsRectVisible(new Vector2(1, ImGui.GetFrameHeight()))) return;
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextDisabled(ShellServiceName(pair.Provider) + " · " + ShellSingleLine(pair.Label));
-        Tooltip($"{pair.CharacterName ?? pair.Label}\nNative UID: {pair.Uid}");
-        ImGui.TableSetColumnIndex(1);
-        DrawPairProfile(pair);
-        ImGui.TableSetColumnIndex(2);
-        DrawPairMedia(pair);
-        ImGui.TableSetColumnIndex(3);
-        ImGui.TextUnformatted(PairState(pair));
-        if (plugin.Coordinator.ActionErrorFor(pair) is { } error) Tooltip(error);
-        ImGui.TableSetColumnIndex(4);
-        DrawPairPause(pair);
-        ImGui.SameLine();
-        DrawPairRecovery(pair);
-    }
-
     private string PairState(PairSnapshot pair) => plugin.Coordinator.IsPending(pair) ? "Updating…"
         : plugin.Coordinator.IsRetrying(pair) ? "Retrying automatically…"
         : pair.ManagerHeld || pair.OwnPaused || pair.OtherPaused || pair.ExternalHold ? "Paused"

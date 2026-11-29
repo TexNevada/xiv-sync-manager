@@ -440,7 +440,7 @@ public sealed partial class MainWindow : Window, IDisposable
         var profileWidth = 3 * (frame + ImGui.CalcTextSize("W").X + style.FramePadding.X) + 2 * style.ItemSpacing.X;
         // Pause button, two recovery buttons and room for the error icon.
         var actionsWidth = CharacterPauseWidth + 3 * (frame + style.ItemSpacing.X);
-        var minimumWidth = 150 * scale + profileWidth + 120 * scale + MediaToggleWidth + 110 * scale + actionsWidth
+        var minimumWidth = 150 * scale + profileWidth + 120 * scale + frame + 110 * scale + actionsWidth
             + 12 * style.CellPadding.X;
         var flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp;
         // Only scroll sideways when the window is genuinely too narrow.
@@ -450,7 +450,7 @@ public sealed partial class MainWindow : Window, IDisposable
         ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch, 1.6f);
         ImGui.TableSetupColumn("Profiles", ImGuiTableColumnFlags.WidthFixed, profileWidth);
         ImGui.TableSetupColumn("Preferred sync", ImGuiTableColumnFlags.WidthStretch, 1.1f);
-        ImGui.TableSetupColumn("Media", ImGuiTableColumnFlags.WidthFixed, MediaToggleWidth);
+        ImGui.TableSetupColumn("Media", ImGuiTableColumnFlags.WidthFixed, frame);
         ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthStretch, 1.1f);
         ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actionsWidth);
         ImGui.TableHeadersRow();
@@ -476,20 +476,8 @@ public sealed partial class MainWindow : Window, IDisposable
         ImGui.TableNextRow(ImGuiTableRowFlags.None, contentHeight + 2 * ImGui.GetStyle().CellPadding.Y);
         ImGui.TableNextColumn();
         using var id = ImRaii.PushId(character.Identity);
-        var expanded = expandedCharacters.Contains(character.Identity);
-        if (!ImGui.IsRectVisible(new Vector2(1, contentHeight)))
-        {
-            // Expanded child rows still contribute height when their parent is clipped.
-            if (expanded) foreach (var pair in character.Pairs) DrawSyncListRoute(pair);
-            return;
-        }
-        if (ImGui.ArrowButton("routes", expanded ? ImGuiDir.Down : ImGuiDir.Right))
-        {
-            if (expanded) expandedCharacters.Remove(character.Identity);
-            else expandedCharacters.Add(character.Identity);
-        }
-        Tooltip(expanded ? "Hide this character's pairs." : "Show each pair on its own row.");
-        ImGui.SameLine();
+        if (!ImGui.IsRectVisible(new Vector2(1, contentHeight))) return;
+        ImGui.AlignTextToFramePadding();
         ImGui.TextUnformatted(character.DisplayName);
         Tooltip($"Known on: {string.Join(", ", character.Providers.Select(p => p.DisplayName()))}");
         foreach (var pair in character.Pairs.Where(p => p.Audio.Recent))
@@ -522,7 +510,7 @@ public sealed partial class MainWindow : Window, IDisposable
 
         ImGui.TableNextColumn();
         if (ImGuiComponents.IconButton("characterMediaButton", FontAwesomeIcon.SlidersH)) ImGui.OpenPopup("characterMedia");
-        Tooltip("Pause or resume animations, sounds and VFX for this character.");
+        Tooltip("Sound, VFX and Animations for this character, per sync.");
         DrawMediaPopup("characterMedia", character.DisplayName, character.Pairs, character.Providers);
 
         ImGui.TableNextColumn();
@@ -565,9 +553,6 @@ public sealed partial class MainWindow : Window, IDisposable
             ? "Release this character's pauses made by the manager. Pauses made in the sync plugins are kept."
             : "Pause this character on every sync. Saved even while offline.");
         if (character.Pairs.Count == 1) { ImGui.SameLine(); DrawPairRecovery(character.Pairs[0]); }
-
-        if (expanded)
-            foreach (var pair in character.Pairs) DrawSyncListRoute(pair);
     }
 
     private void DrawProfiles(DuplicateCharacter character)
