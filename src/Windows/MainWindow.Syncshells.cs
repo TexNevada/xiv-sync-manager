@@ -6,6 +6,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Components;
+using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 
 namespace XivSyncManager.Windows;
@@ -213,10 +214,10 @@ public sealed partial class MainWindow
 
         using (ImRaii.Disabled(pending != null || anotherProfileOpening || unavailable))
         {
-            using var colors = ImRaii.PushColor(ImGuiCol.Text, Vector4.One, media && setting.Value.HasValue);
+            using var colors = ImRaii.PushColor(ImGuiCol.Text, Palette.FillText, media && setting.Value.HasValue);
             if (media && setting.Value is { } on)
             {
-                var color = on ? new Vector4(0.1f, 0.4f, 0.18f, 1) : new Vector4(0.42f, 0.28f, 0.06f, 1);
+                var color = on ? Palette.GoodFill : Palette.WarnFill;
                 colors.Push(ImGuiCol.Button, color)
                     .Push(ImGuiCol.ButtonHovered, color + new Vector4(0.08f, 0.08f, 0.08f, 0))
                     .Push(ImGuiCol.ButtonActive, color + new Vector4(0.04f, 0.04f, 0.04f, 0));
@@ -256,7 +257,7 @@ public sealed partial class MainWindow
             if (!open) shellPauseConfirmation = null;
             return;
         }
-        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 420);
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 420 * ImGuiHelpers.GlobalScale);
         if (shellPauseConfirmation is { } row)
         {
             ImGui.TextUnformatted(ShellSingleLine(row.Name));

@@ -22,7 +22,8 @@ public sealed class Configuration : IPluginConfiguration
     public bool AutomaticManagement { get; set; }
     public bool KeepFallbackUntilReentry { get; set; } = true;
     public bool ShowIntegrationInfo { get; set; } = true;
-    public bool HideReadyIntegrationInfo { get; set; } = true;
+    public const bool DefaultHideReadyIntegrationInfo = true;
+    public bool HideReadyIntegrationInfo { get; set; } = DefaultHideReadyIntegrationInfo;
     public IndexRetention StaleIndexRetention { get; set; } = IndexRetention.Days30;
     public Dictionary<string, IndexedCharacterActivity> CharacterIndexActivity { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, bool> SectionExpanded { get; set; } = new(StringComparer.Ordinal)

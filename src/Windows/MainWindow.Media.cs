@@ -55,9 +55,10 @@ public sealed partial class MainWindow
             var mixed = editable.Any(p => p.Media.Disabled.HasFlag(kind)) && !allPaused;
             var otherPaused = editable.Count(p => p.Media.OtherDisabled.HasFlag(kind));
             if (index > 0) ImGui.SameLine();
-            var colour = allPaused ? new Vector4(0.6f, 0.12f, 0.16f, 1) : new Vector4(0.1f, 0.4f, 0.18f, 1);
+            var colour = allPaused ? Palette.BadFill : Palette.GoodFill;
             using (ImRaii.Disabled(editable.Length == 0 || busy))
             using (ImRaii.PushColor(ImGuiCol.Button, colour))
+            using (ImRaii.PushColor(ImGuiCol.Text, Palette.FillText))
                 if (ImGui.Button($"{(allPaused ? "Resume" : "Pause")} {label}{(mixed ? " (mixed)" : "")}##{title}{kind}"))
                     coordinator.SetMedia(editable, kind, !allPaused);
             Tooltip(editable.Length == 0 ? "No editable pairs are available on this sync."
@@ -88,7 +89,7 @@ public sealed partial class MainWindow
             using var id = ImRaii.PushId(pair.Key);
             ImGui.Separator();
             ImGui.TextUnformatted(pair.CharacterName ?? (pair.PlayerName.Length > 0 ? pair.PlayerName : pair.Label + " (account)"));
-            ImGui.TextColored(pair.Audio.Playing ? ConnectedGreen : ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled], AudioLabel(pair));
+            ImGui.TextColored(pair.Audio.Playing ? Palette.GoodText : ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled], AudioLabel(pair));
             Tooltip(pair.Audio.Description);
             ImGui.SameLine();
             if (ImGui.SmallButton("Media…")) ImGui.OpenPopup("audioMedia");
