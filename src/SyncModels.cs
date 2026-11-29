@@ -33,6 +33,8 @@ public sealed class PairSnapshot
     public bool ExternalHold { get; init; }
     public bool ManagerHeld { get; init; }
     public bool ManagerFullyHeld { get; init; }
+    // PlayerSync proximity pairs without a direct pair or regular shell; never auto-managed.
+    public bool ZoneSyncOnly { get; init; }
     public required string Permissions { get; init; }
     public required string PauseReason { get; init; }
     public ProfileStatus Profile { get; init; } = new(ProfileAvailability.Unknown, "Profile has not been checked.");

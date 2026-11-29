@@ -61,7 +61,7 @@ public sealed partial class SyncCoordinator
                 // but serialize both stages through durable ownership. Older native cycle
                 // helpers return CompletedTask while an untracked background write still runs.
                 try { StartPause(pair); }
-                catch { configuration.OwnedPauses.Remove(pair.Key); throw; }
+                catch { configuration.OwnedPauses.Remove(pair.Key); configuration.Save(); throw; }
                 cycles[pair.Key] = new(pair.Pair);
                 actionErrors.Remove(pair.Key);
             }
