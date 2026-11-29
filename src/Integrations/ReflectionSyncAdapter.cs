@@ -254,6 +254,7 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
                                        || Reasons(pair, "AutoPauseReasons").Count != 0),
             ManagerHeld = canHold && (applicationReasons.Contains(HoldSource) || downloadReasons.Contains(HoldSource)),
             ManagerFullyHeld = canHold && applicationReasons.Contains(HoldSource) && downloadReasons.Contains(HoldSource),
+            ZoneSyncOnly = Provider == SyncProvider.PlayerSync && ReflectionAccess.Boolean(ReflectionAccess.Read(pair, "IsZoneSyncOnlyPair")),
             Permissions = permissions, PauseReason = GetPauseReason(pair), Pair = pair, Adapter = this,
             Profile = profiles?.Read(pair, user, ownPaused, otherPaused) ?? new(ProfileAvailability.Unknown, "Profile checks are unavailable."),
             Media = ReadMedia(own, other),

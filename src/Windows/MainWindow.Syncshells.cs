@@ -166,7 +166,7 @@ public sealed partial class MainWindow
         }
         // Native object identity + provider + UID, never a display alias.
         var current = plugin.Coordinator.Pairs.Where(p => p.Provider == row.Key.Provider)
-            .ToDictionary(p => p.Uid, StringComparer.Ordinal);
+            .GroupBy(p => p.Uid, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         foreach (var member in members)
         {
             using var id = ImRaii.PushId(member.Uid);

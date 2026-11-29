@@ -202,7 +202,7 @@ public sealed partial class SyncCoordinator
         yield return "Observe external permission changes";
         FinishCycles(DateTime.UtcNow);
         yield return "Advance confirmed native cycles";
-        automaticPauses = duplicatePolicy.GetAutomaticPauses(Pairs, configuration, Providers, visibleCharacters);
+        automaticPauses = duplicatePolicy.GetAutomaticPauses(Pairs.Where(p => !p.ZoneSyncOnly).ToArray(), configuration, Providers, visibleCharacters);
         yield return "Select automatic pauses";
 
         // Restore the selected fallback before requesting new pauses on its alternatives.
@@ -673,7 +673,7 @@ public sealed partial class SyncCoordinator
     }
 
     public bool IsRetrying(PairSnapshot pair) => retryFailures.TryGetValue(pair.Key, out var failures)
-        && failures > 0 && !configuration.AutomaticExceptions.Contains(pair.Key)
+        && failures is > 0 and <= MaxAutomaticRetries && !configuration.AutomaticExceptions.Contains(pair.Key)
         && !stalledOperations.Contains(pair.Key);
     public string? ErrorFor(PairSnapshot pair) => IsRetrying(pair) ? null : errors.GetValueOrDefault(pair.Key);
 
