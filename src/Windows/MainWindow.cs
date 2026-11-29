@@ -439,7 +439,10 @@ public sealed partial class MainWindow : Window, IDisposable
         var scale = ImGuiHelpers.GlobalScale;
         var profileWidth = 3 * (frame + ImGui.CalcTextSize("W").X + style.FramePadding.X) + 2 * style.ItemSpacing.X;
         // Pause button, two recovery buttons and room for the error icon.
-        var actionsWidth = CharacterPauseWidth + 3 * (frame + style.ItemSpacing.X);
+        // Multi-sync rows instead get one pause button per sync (L/P/S).
+        var maxSyncs = characters.Max(c => c.Pairs.Count);
+        var actionsWidth = CharacterPauseWidth + MathF.Max(3 * (frame + style.ItemSpacing.X),
+            maxSyncs > 1 ? maxSyncs * (PauseLetterWidth + style.ItemSpacing.X) : 0);
         var minimumWidth = 150 * scale + profileWidth + 120 * scale + frame + 110 * scale + actionsWidth
             + 12 * style.CellPadding.X;
         var flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp;
@@ -553,6 +556,8 @@ public sealed partial class MainWindow : Window, IDisposable
             ? "Release this character's pauses made by the manager. Pauses made in the sync plugins are kept."
             : "Pause this character on every sync. Saved even while offline.");
         if (character.Pairs.Count == 1) { ImGui.SameLine(); DrawPairRecovery(character.Pairs[0]); }
+        else
+            foreach (var pair in character.Pairs) { ImGui.SameLine(); DrawPairPauseLetter(pair); }
     }
 
     private void DrawProfiles(DuplicateCharacter character)
