@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -67,7 +68,12 @@ def run(*args):
 
 
 def output(*args):
-    return subprocess.run(args, check=True, capture_output=True, text=True).stdout.strip()
+    result = subprocess.run(args, capture_output=True, text=True)
+    if result.returncode != 0:
+        print(result.stdout, end='')
+        print(result.stderr, end='', file=sys.stderr)
+        raise subprocess.CalledProcessError(result.returncode, args, result.stdout, result.stderr)
+    return result.stdout.strip()
 
 
 def make_plan(channel, version, repository, release, feed):
