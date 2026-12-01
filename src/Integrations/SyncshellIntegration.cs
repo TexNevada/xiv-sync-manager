@@ -100,7 +100,7 @@ internal sealed class SyncshellIntegration(SyncProvider provider, object plugin,
             .SingleOrDefault(group => GroupId(group) == row.Key.Gid)
             ?? throw new InvalidOperationException("This shell is no longer joined.");
         // Native permission and pause-reason state is framework-thread owned; never write it from the pool.
-        await Plugin.Framework.RunOnFrameworkThread(() => SendPermission(row, control, connection, dto, prepareReasons)).ConfigureAwait(false);
+        await Plugin.Framework.RunOnTick(() => SendPermission(row, control, connection, dto, prepareReasons)).ConfigureAwait(false);
     }
 
     private Task SendPermission(SyncshellRow row, SyncshellControl control, SyncshellConnection connection, object dto,
