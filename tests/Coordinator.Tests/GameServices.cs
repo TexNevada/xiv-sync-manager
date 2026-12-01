@@ -80,5 +80,6 @@ namespace XivSyncManager
     public sealed class TestFramework : Dalamud.Plugin.Services.IFramework
     {
         public Task RunOnFrameworkThread(Action action) { action(); return Task.CompletedTask; }
+        public Task RunOnTick(Func<Task> func) => func();
     }
 }
