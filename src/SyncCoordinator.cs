@@ -15,6 +15,10 @@ public sealed partial class SyncCoordinator
     private readonly ReflectionSyncAdapter[] adapters = Enum.GetValues<SyncProvider>().Select(p => new ReflectionSyncAdapter(p)).ToArray();
     private readonly Dictionary<string, PendingOperation> operations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTime> retryAfter = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> retryFailures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, bool> retryDirections = new(StringComparer.Ordinal);
+    private readonly HashSet<string> stalledOperations = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PendingReapply> pendingReapplications = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PairSnapshot> localHolds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> errors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> profileErrors = new(StringComparer.Ordinal);
@@ -34,6 +38,7 @@ public sealed partial class SyncCoordinator
     private HashSet<string> visibleCharacters = new(StringComparer.Ordinal);
     private bool stopping;
     private const int MaxConcurrentOperations = 8;
+    private const int MaxAutomaticRetries = 3;
     private static readonly TimeSpan RefreshFrameBudget = TimeSpan.FromMilliseconds(2);
     private IReadOnlyList<PairSnapshot> pairs = [];
     private HashSet<string> pairKeys = new(StringComparer.Ordinal);
@@ -67,17 +72,20 @@ public sealed partial class SyncCoordinator
     {
         // Keep captured LINQ variables in the rebuild method so the cached getter does
         // not allocate a closure on every draw, even when it returns early.
-        var byCharacter = Pairs.Where(p => p.CharacterIdentity != null)
-            .ToLookup(p => p.CharacterIdentity!, StringComparer.Ordinal);
-        characters = configuration.DuplicateCharacters.Select(entry =>
+        var byCharacter = Pairs.ToLookup(p => p.CharacterIdentity ?? AccountIdentity(p), StringComparer.Ordinal);
+        characters = configuration.DuplicateCharacters.Keys.Concat(byCharacter.Select(g => g.Key))
+            .Distinct(StringComparer.Ordinal).Select(identity =>
         {
-            var identified = byCharacter[entry.Key].ToArray();
-            return new DuplicateCharacter(entry.Key, entry.Value.DisplayName,
-                visibleCharacters.Contains(entry.Key) || identified.Any(p => p.Online || p.Visible),
-                entry.Value.Routes.Values.Concat(identified.Select(p => p.Provider)).Distinct()
+            var identified = byCharacter[identity].ToArray();
+            var cached = configuration.DuplicateCharacters.GetValueOrDefault(identity);
+            var display = identified.Select(p => p.CharacterName).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n))
+                ?? cached?.DisplayName ?? identified[0].Label;
+            return new DuplicateCharacter(identity, display,
+                visibleCharacters.Contains(identity) || identified.Any(p => p.Online || p.Visible),
+                (cached?.Routes.Values.AsEnumerable() ?? []).Concat(identified.Select(p => p.Provider)).Distinct()
                     .OrderBy(p => configuration.Priority.IndexOf(p)).ToArray(), identified)
             {
-                Nearby = visibleCharacters.Contains(entry.Key),
+                Nearby = visibleCharacters.Contains(identity) || identified.Any(p => p.Visible),
             };
         }).OrderBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase).ToArray();
         charactersDirty = false;
@@ -179,6 +187,7 @@ public sealed partial class SyncCoordinator
             yield return "Combine provider pairs";
         }
         Pairs = pairs.ToArray();
+
         FinishConnections();
         yield return "Finish connection changes";
         AssociateCharacters();
@@ -191,7 +200,9 @@ public sealed partial class SyncCoordinator
         yield return "Confirm media changes";
         ObserveExternalChanges();
         yield return "Observe external permission changes";
-        automaticPauses = duplicatePolicy.GetAutomaticPauses(Pairs, configuration, Providers, visibleCharacters);
+        FinishCycles(DateTime.UtcNow);
+        yield return "Advance confirmed native cycles";
+        automaticPauses = duplicatePolicy.GetAutomaticPauses(Pairs.Where(p => !p.ZoneSyncOnly).ToArray(), configuration, Providers, visibleCharacters);
         yield return "Select automatic pauses";
 
         // Restore the selected fallback before requesting new pauses on its alternatives.
@@ -202,6 +213,7 @@ public sealed partial class SyncCoordinator
             if (configuration.OwnedPauses.TryGetValue(pair.Key, out var owned)
                 && (owned.RestoreRequested || configuration.AutomaticManagement && !wantsPause))
             {
+                if (cycles.ContainsKey(pair.Key) && !owned.RestoreRequested) continue;
                 try { StartRestore(pair, owned); }
                 catch (Exception exception) { RecordError(pair.Key, exception); }
                 yield return "Request pause restoration";
@@ -210,6 +222,7 @@ public sealed partial class SyncCoordinator
         foreach (var pair in Pairs)
         {
             if (connectionOperations.ContainsKey(pair.Provider)) continue;
+            if (cycles.ContainsKey(pair.Key)) continue;
             if (!configuration.IsManuallyPaused(pair) && !automaticPauses.Contains(pair.Key)) continue;
             try { StartPause(pair); }
             catch (Exception exception) { RecordError(pair.Key, exception); }
@@ -218,6 +231,8 @@ public sealed partial class SyncCoordinator
         // Restore/fail over before spending the remaining request budget on a large media batch.
         StartQueuedMedia();
         yield return "Start queued media changes";
+        ProcessReapplications(DateTime.UtcNow);
+        yield return "Reapply settled appearances";
     }
 
     private void LogProviderState(ProviderStatus status)
@@ -375,13 +390,23 @@ public sealed partial class SyncCoordinator
     {
         foreach (var pair in Pairs)
         {
+            ReconcileShellPauseReason(pair);
             ReconcileLateMediaChanges(pair);
             ReconcileLatePauses(pair);
             if (operations.ContainsKey(pair.Key) || mediaOperations.ContainsKey(pair.Key)
                 || !configuration.OwnedPauses.TryGetValue(pair.Key, out var owned)) continue;
             ReconcileMediaChange(pair, owned);
             if (owned.MediaChange != null) continue;
-            if (owned.LocalHold) continue;
+            if (owned.LocalHold)
+            {
+                if (!owned.RestoreRequested && pair.ManagerFullyHeld && retryFailures.ContainsKey(pair.Key))
+                {
+                    owned.Confirmed = true;
+                    configuration.Save();
+                    ClearRetryState(pair.Key);
+                }
+                continue;
+            }
             if (owned.RestoreRequested && pair.Permissions == owned.OriginalPermissions && pair.PauseReason == owned.OriginalPauseReason)
             {
                 // Send and confirm restoration even if a previous request's pause callback has not arrived yet.
@@ -390,6 +415,7 @@ public sealed partial class SyncCoordinator
             if (pair.Permissions == owned.PausedPermissions && pair.PauseReason == owned.OriginalPauseReason)
             {
                 if (!owned.Confirmed) { owned.Confirmed = true; configuration.Save(); }
+                if (!owned.RestoreRequested) ClearRetryState(pair.Key);
                 continue;
             }
             if (!owned.Confirmed && pair.Permissions == owned.OriginalPermissions && pair.PauseReason == owned.OriginalPauseReason) continue;
@@ -400,21 +426,32 @@ public sealed partial class SyncCoordinator
             configuration.AutomaticExceptions.Add(pair.Key);
             errors[pair.Key] = "Changed in the sync plugin; automatic changes are suspended for this pair.";
             configuration.Save();
+            Plugin.NotifyAttention();
         }
     }
 
-    private bool CanStart(PairSnapshot pair) => !operations.ContainsKey(pair.Key)
-        && !mediaOperations.ContainsKey(pair.Key)
-        && configuration.OwnedPauses.GetValueOrDefault(pair.Key)?.MediaChange == null
-        && (stopping || operations.Count + mediaOperations.Count < MaxConcurrentOperations)
-        && (stopping || !retryAfter.TryGetValue(pair.Key, out var until) || DateTime.UtcNow >= until);
+    private bool CanStart(PairSnapshot pair, bool paused)
+    {
+        if (operations.ContainsKey(pair.Key) || mediaOperations.ContainsKey(pair.Key)
+            || configuration.OwnedPauses.GetValueOrDefault(pair.Key)?.MediaChange != null
+            || !stopping && operations.Count + mediaOperations.Count >= MaxConcurrentOperations) return false;
+        // A failed pause must never prevent an independently requested restoration, or vice versa.
+        if (retryDirections.TryGetValue(pair.Key, out var previous) && previous != paused) ClearRetryState(pair.Key);
+        retryDirections[pair.Key] = paused;
+        return stopping || !retryAfter.TryGetValue(pair.Key, out var until) || DateTime.UtcNow >= until;
+    }
 
     private void StartPause(PairSnapshot pair)
     {
-        if (!CanStart(pair)) return;
+        // Restoration always wins over a saved pause choice. In particular, do not
+        // reset the restore's retry budget while an interrupted restore is pending.
+        if (configuration.OwnedPauses.GetValueOrDefault(pair.Key)?.RestoreRequested == true) return;
+        if (!CanStart(pair, true)) return;
         var created = false;
         if (configuration.OwnedPauses.TryGetValue(pair.Key, out var owned))
         {
+            if (!owned.LocalHold && (pair.PauseReason != owned.OriginalPauseReason
+                || pair.Permissions != owned.OriginalPermissions && pair.Permissions != owned.PausedPermissions)) return;
             if (owned.RestoreRequested || (owned.LocalHold ? pair.ManagerFullyHeld : pair.Permissions == owned.PausedPermissions)) return;
         }
         else
@@ -428,7 +465,7 @@ public sealed partial class SyncCoordinator
         if (!owned.LocalHold) owned.PauseChange = new()
         {
             CharacterIdentity = owned.CharacterIdentity, OriginalPermissions = owned.OriginalPermissions,
-            PausedPermissions = owned.PausedPermissions, PauseReason = owned.OriginalPauseReason,
+            PausedPermissions = owned.PausedPermissions, PauseReason = owned.OriginalPauseReason, NativeCycle = owned.NativeCycle,
         };
         // An earlier save may have failed after inserting the in-memory record. Every
         // native pause attempt must persist its restoration record successfully first.
@@ -446,8 +483,8 @@ public sealed partial class SyncCoordinator
 
     private void StartRestore(PairSnapshot pair, OwnedPause owned)
     {
-        if (!CanStart(pair)) return;
-        if (owned.LocalHold != pair.Adapter.LocalHolds)
+        if (!CanStart(pair, false)) return;
+        if (!owned.NativeCycle && owned.LocalHold != pair.Adapter.LocalHolds)
         {
             RecordError(pair.Key, new NotSupportedException("The pause integration changed since this record was saved. Restore the pause in its original sync plugin; the saved record has been retained."));
             return;
@@ -463,10 +500,10 @@ public sealed partial class SyncCoordinator
     {
         try
         {
-            if (pair.Adapter.LocalHolds) localHolds[pair.Key] = pair;
-            var task = pair.Adapter.SetPaused(pair, paused);
+            var nativeCycle = configuration.OwnedPauses.GetValueOrDefault(pair.Key)?.NativeCycle == true;
+            if (pair.Adapter.LocalHolds && !nativeCycle) localHolds[pair.Key] = pair;
+            var task = pair.Adapter.SetPaused(pair, paused, nativeCycle);
             operations[pair.Key] = new(task, paused, DateTime.UtcNow.AddSeconds(20));
-            errors.Remove(pair.Key);
         }
         catch (Exception exception)
         {
@@ -490,10 +527,16 @@ public sealed partial class SyncCoordinator
         {
             if (!operation.Task.IsCompleted)
             {
-                if (DateTime.UtcNow >= operation.Deadline && !errors.ContainsKey(key))
-                    RecordError(key, new TimeoutException("The sync request is still running. Further changes wait for it to finish."));
+                if (DateTime.UtcNow >= operation.Deadline && stalledOperations.Add(key))
+                {
+                    errors[key] = "The sync request is still running. Further changes wait for it to finish.";
+                    Plugin.Log.Warning("[Management] A {Provider} request is still running; further requests are blocked.",
+                        ParseProvider(key)?.DisplayName() ?? "unknown sync");
+                    if (!stopping) Plugin.NotifyAttention();
+                }
                 continue;
             }
+            stalledOperations.Remove(key);
             if (operation.Task.IsFaulted || operation.Task.IsCanceled)
             {
                 RetainUnconfirmedOperation(key, operation, operation.Task.Exception?.GetBaseException()
@@ -509,6 +552,7 @@ public sealed partial class SyncCoordinator
                 if (confirmed)
                 {
                     operations.Remove(key);
+                    ClearRetryState(key);
                     if (operation.Paused)
                     {
                         owned.Confirmed = true;
@@ -554,28 +598,84 @@ public sealed partial class SyncCoordinator
         var hasPreference = configuration.PreferredProviders.TryGetValue(suppressed.CharacterIdentity, out var preferred);
         var remaining = Pairs.Where(p => p.CharacterIdentity == suppressed.CharacterIdentity && p.Provider != suppressed.Provider
                 && p.Online && p.Visible && !p.OwnPaused && !p.OtherPaused && !p.ManagerHeld && !p.ExternalHold
-                && !configuration.IsManuallyPaused(p))
+                && !configuration.IsManuallyPaused(p) && !configuration.AutomaticExceptions.Contains(p.Key)
+                && !automaticPauses.Contains(p.Key))
             .OrderBy(p => hasPreference && p.Provider == preferred ? -1 : configuration.Priority.IndexOf(p.Provider)).FirstOrDefault();
         if (remaining == null) return;
         TryReapply(remaining);
     }
 
-    private static void TryReapply(PairSnapshot pair)
+    private void TryReapply(PairSnapshot pair)
     {
-        try { pair.Adapter.Reapply(pair); }
+        if (stopping || configuration.AutomaticExceptions.Contains(pair.Key) || automaticPauses.Contains(pair.Key)) return;
+        try
+        {
+            if (pair.Adapter.Reapply(pair) && pair.CharacterIdentity != null)
+                // The suppressed plugin can finish clearing its appearance after the first
+                // application. Reapply once more after the handoff has had time to settle.
+                pendingReapplications[pair.Key] = new(pair.Pair, pair.CharacterIdentity, DateTime.UtcNow.AddSeconds(2));
+        }
         catch (Exception exception) { Plugin.Log.Warning(ReflectionAccess.Unwrap(exception), "[Management] Could not reapply the remaining sync's appearance."); }
+    }
+
+    private void ProcessReapplications(DateTime now)
+    {
+        foreach (var (key, pending) in pendingReapplications.ToArray())
+        {
+            if (now < pending.Due) continue;
+            pendingReapplications.Remove(key);
+            var pair = Pairs.FirstOrDefault(p => p.Key == key);
+            // Never reuse a stale pair, a different character, or a route that is no
+            // longer selected. Do not compete with pending pause or media changes.
+            if (pair == null || !ReferenceEquals(pair.Pair, pending.Pair) || pair.CharacterIdentity != pending.Identity
+                || !pair.Online || !pair.Visible || pair.OwnPaused || pair.OtherPaused || pair.ManagerHeld || pair.ExternalHold
+                || configuration.IsManuallyPaused(pair) || configuration.AutomaticExceptions.Contains(key)
+                || automaticPauses.Contains(key) || connectionOperations.ContainsKey(pair.Provider)
+                || Pairs.Any(p => p.CharacterIdentity == pending.Identity && IsPending(p))) continue;
+            try { pair.Adapter.Reapply(pair); }
+            catch (Exception exception) { Plugin.Log.Warning(ReflectionAccess.Unwrap(exception), "[Management] Could not reapply the settled sync appearance."); }
+        }
     }
 
     private void RecordError(string key, Exception exception)
     {
         var cause = ReflectionAccess.Unwrap(exception);
         errors[key] = cause.Message;
-        retryAfter[key] = DateTime.UtcNow.AddSeconds(30);
-        Plugin.Log.Warning(cause, "[Management] Could not change {Provider} pair state. Retrying after 30 seconds.",
-            ParseProvider(key)?.DisplayName() ?? "unknown sync");
+        if (stopping)
+        {
+            Plugin.Log.Warning(cause, "[Management] Could not change {Provider} pair state during cleanup.",
+                ParseProvider(key)?.DisplayName() ?? "unknown sync");
+            return;
+        }
+        var failures = Math.Min(retryFailures.GetValueOrDefault(key) + 1, MaxAutomaticRetries + 1);
+        retryFailures[key] = failures;
+        if (failures <= MaxAutomaticRetries)
+        {
+            retryAfter[key] = DateTime.UtcNow.AddSeconds(30);
+            Plugin.Log.Warning(cause, "[Management] Could not change {Provider} pair state. Automatic retry {Retry} of {Maximum} in 30 seconds.",
+                ParseProvider(key)?.DisplayName() ?? "unknown sync", failures, MaxAutomaticRetries);
+        }
+        else
+        {
+            retryAfter[key] = DateTime.UtcNow.AddMinutes(5);
+            Plugin.Log.Warning(cause, "[Management] {Provider} recovery will retry in five minutes.",
+                ParseProvider(key)?.DisplayName() ?? "unknown sync");
+        }
     }
 
-    public string? ErrorFor(PairSnapshot pair) => errors.GetValueOrDefault(pair.Key);
+    private void ClearRetryState(string key)
+    {
+        retryFailures.Remove(key);
+        retryDirections.Remove(key);
+        stalledOperations.Remove(key);
+        retryAfter.Remove(key);
+        errors.Remove(key);
+    }
+
+    public bool IsRetrying(PairSnapshot pair) => retryFailures.TryGetValue(pair.Key, out var failures)
+        && failures > 0 && !configuration.AutomaticExceptions.Contains(pair.Key)
+        && !stalledOperations.Contains(pair.Key);
+    public string? ErrorFor(PairSnapshot pair) => IsRetrying(pair) ? null : errors.GetValueOrDefault(pair.Key);
 
     public string? ProfileErrorFor(PairSnapshot pair) => profileErrors.GetValueOrDefault(pair.Key);
 
@@ -605,7 +705,7 @@ public sealed partial class SyncCoordinator
         }
     }
 
-    public bool IsPending(PairSnapshot pair) => operations.ContainsKey(pair.Key)
+    public bool IsPending(PairSnapshot pair) => cycles.ContainsKey(pair.Key) || operations.ContainsKey(pair.Key)
         || mediaOperations.ContainsKey(pair.Key) || queuedMedia.ContainsKey(pair.Key)
         || configuration.OwnedPauses.GetValueOrDefault(pair.Key)?.MediaChange != null;
     public bool IsOwned(PairSnapshot pair) => configuration.OwnedPauses.ContainsKey(pair.Key);
@@ -689,6 +789,7 @@ public sealed partial class SyncCoordinator
 
     public void SetKeepFallbackUntilReentry(bool enabled)
     {
+        pendingReapplications.Clear();
         configuration.KeepFallbackUntilReentry = enabled;
         duplicatePolicy.ResetSelections();
         configuration.Save();
@@ -707,6 +808,7 @@ public sealed partial class SyncCoordinator
 
     public void SetAutomaticManagement(bool enabled)
     {
+        pendingReapplications.Clear();
         Plugin.Log.Info("[Management] Automatic management {State}.", enabled ? "enabled" : "disabled");
         configuration.AutomaticManagement = enabled;
         duplicatePolicy.ResetSelections();
@@ -716,6 +818,7 @@ public sealed partial class SyncCoordinator
 
     public void SetManualPause(PairSnapshot pair, bool paused)
     {
+        pendingReapplications.Clear();
         if (pair.CharacterIdentity != null) duplicatePolicy.ForgetSelection(pair.CharacterIdentity);
         if (paused) configuration.ManualPauses.Add(pair.Key);
         else
@@ -724,14 +827,20 @@ public sealed partial class SyncCoordinator
             if (configuration.OwnedPauses.TryGetValue(pair.Key, out var owned)) owned.RestoreRequested = true;
             if (pair.CharacterIdentity != null) configuration.PreferredProviders[pair.CharacterIdentity] = pair.Provider;
         }
-        retryAfter.Remove(pair.Key);
+        ClearRetryState(pair.Key);
         configuration.Save();
         RefreshSoon();
     }
 
+    internal static string AccountIdentity(PairSnapshot pair) => "account:" + pair.Key;
+
+    private IEnumerable<string> CharacterRouteKeys(DuplicateCharacter character) =>
+        (configuration.DuplicateCharacters.GetValueOrDefault(character.Identity)?.Routes.Keys.AsEnumerable() ?? [])
+            .Concat(character.Pairs.Select(p => p.Key)).Distinct(StringComparer.Ordinal);
+
     public bool IsCharacterPaused(DuplicateCharacter character) => configuration.CharacterPauses.Contains(character.Identity)
         || character.Pairs.Any(p => configuration.ManualPauses.Contains(p.Key))
-        || configuration.DuplicateCharacters[character.Identity].Routes.Keys.Any(configuration.ManualPauses.Contains);
+        || CharacterRouteKeys(character).Any(configuration.ManualPauses.Contains);
 
     public bool CanResumeCharacter(DuplicateCharacter character)
     {
@@ -739,7 +848,7 @@ public sealed partial class SyncCoordinator
         if (configuration.AutomaticManagement) return false;
         foreach (var pair in character.Pairs)
             if (IsRetained(pair.Key)) return true;
-        foreach (var key in configuration.DuplicateCharacters[character.Identity].Routes.Keys)
+        foreach (var key in CharacterRouteKeys(character))
             if (IsRetained(key)) return true;
         return false;
 
@@ -749,23 +858,24 @@ public sealed partial class SyncCoordinator
 
     public void SetCharacterPaused(DuplicateCharacter character, bool paused)
     {
+        pendingReapplications.Clear();
         Plugin.Log.Info("[Management] Character {Action} requested across {ProviderCount} identified sync plugins.",
             paused ? "pause" : "resume", character.Providers.Count);
         duplicatePolicy.ForgetSelection(character.Identity);
-        if (paused) configuration.CharacterPauses.Add(character.Identity);
+        var accountOnly = character.Pairs.Count > 0 && character.Pairs.All(p => p.CharacterIdentity == null);
+        if (paused && !accountOnly) configuration.CharacterPauses.Add(character.Identity);
         else configuration.CharacterPauses.Remove(character.Identity);
-        var keys = configuration.DuplicateCharacters[character.Identity].Routes.Keys
-            .Concat(character.Pairs.Select(p => p.Key))
+        var keys = CharacterRouteKeys(character)
             .Concat(configuration.OwnedPauses.Where(entry => entry.Value.CharacterIdentity == character.Identity).Select(entry => entry.Key))
             .Distinct().ToArray();
         foreach (var key in keys)
         {
             // Migrate old individual choices to the character choice and retry explicitly requested changes.
-            configuration.ManualPauses.Remove(key);
+            if (accountOnly && paused) configuration.ManualPauses.Add(key);
+            else configuration.ManualPauses.Remove(key);
             if (paused) configuration.AutomaticExceptions.Remove(key);
             else if (configuration.OwnedPauses.TryGetValue(key, out var owned)) owned.RestoreRequested = true;
-            retryAfter.Remove(key);
-            errors.Remove(key);
+            ClearRetryState(key);
         }
         configuration.Save();
         RefreshSoon();
@@ -773,6 +883,7 @@ public sealed partial class SyncCoordinator
 
     public void SetPreferred(string identity, SyncProvider? provider)
     {
+        pendingReapplications.Clear();
         duplicatePolicy.ForgetSelection(identity);
         if (provider == null) configuration.PreferredProviders.Remove(identity);
         else configuration.PreferredProviders[identity] = provider.Value;
@@ -783,8 +894,7 @@ public sealed partial class SyncCoordinator
     public void UseAutomaticRules(PairSnapshot pair)
     {
         configuration.AutomaticExceptions.Remove(pair.Key);
-        errors.Remove(pair.Key);
-        retryAfter.Remove(pair.Key);
+        ClearRetryState(pair.Key);
         configuration.Save();
         RefreshSoon();
     }
@@ -805,6 +915,10 @@ public sealed partial class SyncCoordinator
             configuration.CharacterPauses.Clear();
             configuration.AutomaticExceptions.Clear();
             errors.Clear();
+            retryFailures.Clear();
+            retryDirections.Clear();
+            stalledOperations.Clear();
+            pendingReapplications.Clear();
             profileErrors.Clear();
             queuedMedia.Clear();
             mediaErrors.Clear();
@@ -822,6 +936,7 @@ public sealed partial class SyncCoordinator
     {
         var target = index + offset;
         if (target < 0 || target >= configuration.Priority.Count) return;
+        pendingReapplications.Clear();
         (configuration.Priority[index], configuration.Priority[target]) = (configuration.Priority[target], configuration.Priority[index]);
         duplicatePolicy.ResetSelections();
         configuration.Save();
@@ -834,6 +949,7 @@ public sealed partial class SyncCoordinator
         lock (SyncRoot)
         {
             stopping = true;
+            pendingReapplications.Clear();
             refresh?.Dispose();
             refresh = null;
             queuedMedia.Clear();
@@ -892,4 +1008,5 @@ public sealed partial class SyncCoordinator
 
     private sealed record PendingOperation(Task Task, bool Paused, DateTime Deadline);
     private sealed record PendingConnection(ReflectionSyncAdapter Adapter, Task Task, bool Connect, DateTime Deadline);
+    private sealed record PendingReapply(object Pair, string Identity, DateTime Due);
 }

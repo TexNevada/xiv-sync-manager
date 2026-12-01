@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
+using Dalamud.Interface.ImGuiNotification;
 using Dalamud.IoC;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
@@ -18,11 +19,26 @@ public sealed class Plugin : IAsyncDalamudPlugin
     [PluginService] internal static IFramework Framework { get; private set; } = null!;
     [PluginService] internal static IObjectTable ObjectTable { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
+    [PluginService] internal static INotificationManager Notifications { get; private set; } = null!;
+
+    private static DateTime nextAttentionNotification;
+    internal static void NotifyAttention()
+    {
+        // A shared failure can affect many pairs at once; avoid a toast for every pair.
+        if (DateTime.UtcNow < nextAttentionNotification) return;
+        nextAttentionNotification = DateTime.UtcNow.AddSeconds(30);
+        Notifications.AddNotification(new Notification
+        {
+            Title = "XIV Sync Manager",
+            Content = "A sync needs attention. Open /syncmanager to review its status.",
+            Type = NotificationType.Warning,
+        });
+    }
 
     private const string CommandName = "/syncmanager";
+    private const string CommandAlias = "/xsm";
     private readonly WindowSystem windows = new("XIV Sync Manager");
     private readonly MainWindow mainWindow;
-    private readonly SettingsWindow settingsWindow;
     public Configuration Configuration { get; }
     public SyncCoordinator Coordinator { get; }
 
@@ -52,9 +68,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
         Coordinator = new(Configuration);
         mainWindow = new(this);
-        settingsWindow = new(this);
         windows.AddWindow(mainWindow);
-        windows.AddWindow(settingsWindow);
         PluginInterface.UiBuilder.Draw += DrawWindows;
         PluginInterface.UiBuilder.OpenMainUi += ToggleMainUi;
         PluginInterface.UiBuilder.OpenConfigUi += ToggleSettingsUi;
@@ -62,6 +76,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
         CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
             HelpMessage = "Open XIV Sync Manager to manage duplicate characters, service priority, and themes.",
+        });
+        CommandManager.AddHandler(CommandAlias, new CommandInfo(OnCommand)
+        {
+            HelpMessage = "Alias for /syncmanager. Use /xsm config to open settings.",
         });
         Log.Info("[Lifecycle] Loaded version {Version}; automatic management {Management}; {IndexedCharacters} indexed duplicates.",
             typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "unknown", Configuration.AutomaticManagement,
@@ -80,8 +98,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
             PluginInterface.UiBuilder.OpenMainUi -= ToggleMainUi;
             PluginInterface.UiBuilder.OpenConfigUi -= ToggleSettingsUi;
             CommandManager.RemoveHandler(CommandName);
+            CommandManager.RemoveHandler(CommandAlias);
             windows.RemoveAllWindows();
-            settingsWindow.Dispose();
+            mainWindow.Dispose();
         }).ConfigureAwait(false);
         try { await Coordinator.StopAsync().ConfigureAwait(false); }
         catch (Exception exception) { Log.Warning(exception, "[Lifecycle] Cleanup failed; saved restoration records will be retried on reload."); }
@@ -91,7 +110,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
     private void DrawWindows()
     {
-        if (!mainWindow.IsOpen && !settingsWindow.IsOpen) return;
+        if (!mainWindow.IsOpen) return;
         lock (Coordinator.SyncRoot)
         {
             using var theme = ThemeCatalog.Push(Configuration.Theme);
@@ -107,5 +126,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
     public void ToggleMainUi() => mainWindow.Toggle();
 
-    public void ToggleSettingsUi() => settingsWindow.Toggle();
+    public void ToggleSettingsUi()
+    {
+        if (mainWindow.IsOpen) mainWindow.IsOpen = false;
+        else mainWindow.OpenSettings();
+    }
 }

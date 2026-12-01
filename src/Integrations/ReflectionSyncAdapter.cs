@@ -216,7 +216,9 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
         var userPair = ReflectionAccess.Read(pair, "UserPair");
         var own = ReflectionAccess.Read(userPair, "OwnPermissions");
         var other = ReflectionAccess.Read(userPair, "OtherPermissions");
-        var permissions = canHold ? string.Empty : Fingerprint(own
+        // Snowcloak syncshell-only members have no direct UserPair. Local holds
+        // remain valid without it; only native permission controls require a mask.
+        var permissions = canHold && own == null ? string.Empty : Fingerprint(own
             ?? throw new NotSupportedException("This pair does not expose editable permissions."));
         if (!canHold && !validatedPausePermissions.Contains(own!.GetType()))
         {
@@ -234,11 +236,13 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
         var downloadReasons = Reasons(pair, "HoldDownloadReasons");
         var ownPaused = canHold ? ReflectionAccess.Boolean(ReflectionAccess.Read(pair, "IsPaused")) : IsPaused(own!);
         var otherPaused = !canHold && other != null && IsPaused(other);
+        var ident = ReflectionAccess.Text(ReflectionAccess.Read(pair, "Ident"));
+        if (string.IsNullOrEmpty(ident)) ident = ReflectionAccess.Text(ReflectionAccess.Read(pair, "HashedCID"));
         return new PairSnapshot
         {
             Provider = Provider, Key = scope + Uri.EscapeDataString(uid), Uid = uid,
             Label = ReflectionAccess.Text(ReflectionAccess.Read(user, "AliasOrUID")) is { Length: > 0 } alias ? alias : uid,
-            Ident = ReflectionAccess.Text(ReflectionAccess.Read(pair, "Ident")),
+            Ident = ident,
             PlayerName = ReflectionAccess.Text(ReflectionAccess.Read(pair, "PlayerName") ?? ReflectionAccess.Read(handler, "PlayerName")),
             Address = address, Online = ReflectionAccess.Boolean(ReflectionAccess.Read(pair, "IsOnline")),
             Visible = ReflectionAccess.Boolean(ReflectionAccess.Read(pair, "IsVisible")),
@@ -250,6 +254,7 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
                                        || Reasons(pair, "AutoPauseReasons").Count != 0),
             ManagerHeld = canHold && (applicationReasons.Contains(HoldSource) || downloadReasons.Contains(HoldSource)),
             ManagerFullyHeld = canHold && applicationReasons.Contains(HoldSource) && downloadReasons.Contains(HoldSource),
+            ZoneSyncOnly = Provider == SyncProvider.PlayerSync && ReflectionAccess.Boolean(ReflectionAccess.Read(pair, "IsZoneSyncOnlyPair")),
             Permissions = permissions, PauseReason = GetPauseReason(pair), Pair = pair, Adapter = this,
             Profile = profiles?.Read(pair, user, ownPaused, otherPaused) ?? new(ProfileAvailability.Unknown, "Profile checks are unavailable."),
             Media = ReadMedia(own, other),
@@ -284,10 +289,10 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
         profiles.Open(pair.Pair);
     }
 
-    internal Task SetPaused(PairSnapshot pair, bool paused)
+    internal Task SetPaused(PairSnapshot pair, bool paused, bool nativePermissions = false)
     {
         EnsureCurrent(pair);
-        if (LocalHolds)
+        if (LocalHolds && !nativePermissions)
         {
             if (paused)
             {
@@ -402,16 +407,48 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
         ReflectionAccess.Invoke(pair.Pair, "UnholdApplication", HoldSource, false);
     }
 
-    internal void Reapply(PairSnapshot pair)
+    internal PairSnapshot ReadCurrent(PairSnapshot pair)
     {
         EnsureCurrent(pair);
-        var method = pair.Pair.GetType().GetMethods(ReflectionAccess.Members).FirstOrDefault(m =>
-            m.Name == "ApplyLastReceivedData" && m.GetParameters() is { Length: > 0 } parameters
-            && parameters[0].ParameterType == typeof(bool) && parameters.All(p => p.IsOptional));
-        if (method == null) return;
+        return ReadPair(pair.Pair);
+    }
+
+    internal OwnedPause PrepareNativeCycle(PairSnapshot pair)
+    {
+        EnsureCurrent(pair);
+        var permissions = GetOwnPermissions(pair);
+        if (Fingerprint(permissions) != pair.Media.Permissions || GetPauseReason(pair.Pair) != pair.PauseReason)
+            throw new InvalidOperationException("Pair permissions changed; refresh before cycling.");
+        _ = PermissionRequestMethod();
+        return new()
+        {
+            NativeCycle = true, CharacterIdentity = pair.CharacterIdentity ?? string.Empty,
+            OriginalPermissions = Fingerprint(permissions), PausedPermissions = Fingerprint(ChangePaused(permissions, true)),
+            OriginalPauseReason = pair.PauseReason,
+        };
+    }
+
+    internal bool CanReapply(PairSnapshot pair) => ReapplyMethod(pair) != null;
+
+    private static MethodInfo? ReapplyMethod(PairSnapshot pair) => new[] { "ReapplyCachedData", "ApplyLastReceivedData" }
+        .Select(name => pair.Pair.GetType().GetMethods(ReflectionAccess.Members).FirstOrDefault(m => m.Name == name
+            && m.GetParameters() is { Length: > 0 } parameters && parameters[0].ParameterType == typeof(bool)
+            && parameters.All(p => p.IsOptional))).FirstOrDefault(m => m != null);
+
+    internal bool Reapply(PairSnapshot pair)
+    {
+        EnsureCurrent(pair);
+        // PlayerSync's "Reload last data" uses ReapplyCachedData(true). Older sync
+        // versions may instead expose ApplyLastReceivedData with optional arguments.
+        var method = ReapplyMethod(pair);
+        if (method == null) return false;
         var args = method.GetParameters().Select(p => p.DefaultValue).ToArray();
         args[0] = true;
-        method.Invoke(pair.Pair, args);
+        if (method.Invoke(pair.Pair, args) is Task task)
+            _ = task.ContinueWith(failed => Plugin.Log.Warning(ReflectionAccess.Unwrap(failed.Exception!.GetBaseException()),
+                    "[Management] The sync plugin's cached appearance request failed."),
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+        return true;
     }
 
     private void EnsureCurrent(PairSnapshot pair)

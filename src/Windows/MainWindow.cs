@@ -12,7 +12,7 @@ using Dalamud.Utility;
 
 namespace XivSyncManager.Windows;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainWindow : Window, IDisposable
 {
     private readonly Plugin plugin;
     private string search = string.Empty;
@@ -22,24 +22,32 @@ public sealed partial class MainWindow : Window
     private DuplicateCharacter[] onlineCharacters = [];
     private DuplicateCharacter[] offlineCharacters = [];
     private int filteredCount;
-    private static readonly Vector4 ConnectedGreen = new(0.5f, 0.85f, 0.6f, 1);
+    private bool selectSettingsTab;
 
     public MainWindow(Plugin plugin) : base("XIV Sync Manager###XivSyncManagerMain")
     {
         this.plugin = plugin;
+        syncshells = new(() => Plugin.PluginInterface.InstalledPlugins, plugin.Coordinator.PrepareShellPauseReasons);
         TitleBarButtons =
         [
             new TitleBarButton
             {
                 Icon = FontAwesomeIcon.Cog,
                 Priority = 0,
-                Click = _ => plugin.ToggleSettingsUi(),
+                Click = _ => OpenSettings(),
                 ShowTooltip = () => ImGui.SetTooltip("Settings"),
             },
         ];
-        Size = new Vector2(880, 580);
+        Size = new Vector2(900, 580);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new() { MinimumSize = new Vector2(700, 400), MaximumSize = new Vector2(float.MaxValue, float.MaxValue) };
+    }
+
+    /// <summary>Opens the window on the Settings tab.</summary>
+    public void OpenSettings()
+    {
+        IsOpen = true;
+        selectSettingsTab = true;
     }
 
     public override void Draw()
@@ -49,39 +57,81 @@ public sealed partial class MainWindow : Window
 
     private void DrawContents()
     {
-        DrawManagementButton();
-        Tooltip("Click to turn automatic duplicate management on or off. Green means on; red means off.\nTurning it off keeps existing pauses in place. Use Resume for a character to release them, or turn management back on to apply your saved rules.\nKeeps one eligible sync active per character. If it disconnects for more than five seconds, an available fallback takes over. Settings controls whether to keep that fallback until the character leaves Nearby and returns.\n\nLightless and PlayerSync pauses can affect both directions. Agree on a preferred sync with the other player.");
-        ImGui.Spacing();
-        DrawPriority();
-        ImGui.Spacing();
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        if (ImGui.BeginCombo("Theme", plugin.Configuration.Theme.ToString()))
-        {
-            foreach (var theme in Enum.GetValues<SyncTheme>())
-            {
-                var selected = plugin.Configuration.Theme == theme;
-                if (ImGui.Selectable(theme.ToString(), selected))
-                {
-                    plugin.Configuration.Theme = theme;
-                    plugin.Configuration.Save();
-                }
-                if (selected) ImGui.SetItemDefaultFocus();
-            }
-            ImGui.EndCombo();
-        }
+        DrawHeader();
         ImGui.Separator();
-        if (!ImGui.BeginTabBar("syncTabs")) return;
-        if (ImGui.BeginTabItem("Sync List"))
+        if (ImGui.BeginTabBar("syncTabs"))
         {
-            DrawSyncList();
-            ImGui.EndTabItem();
+            if (ImGui.BeginTabItem("Sync List"))
+            {
+                DrawSyncList();
+                ImGui.EndTabItem();
+            }
+            if (ImGui.BeginTabItem("Syncshells"))
+            {
+                DrawSyncshells();
+                ImGui.EndTabItem();
+            }
+            if (ImGui.BeginTabItem("Statistics"))
+            {
+                DrawStatistics();
+                ImGui.EndTabItem();
+            }
+            var settingsFlags = selectSettingsTab ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
+            selectSettingsTab = false;
+            if (ImGui.BeginTabItem("Settings", settingsFlags))
+            {
+                DrawSettings();
+                ImGui.EndTabItem();
+            }
+            ImGui.EndTabBar();
         }
-        if (ImGui.BeginTabItem("Statistics"))
+        DrawConfirmation();
+    }
+
+    private void DrawHeader()
+    {
+        DrawManagementButton();
+        Tooltip("Keeps one sync active per character. If it drops for more than five seconds, a fallback takes over.\nTurning management off keeps existing pauses; use Resume on a character to release them.");
+
+        var statuses = plugin.Coordinator.Providers.ToDictionary(p => p.Provider);
+        foreach (var provider in plugin.Configuration.Priority)
         {
-            DrawStatistics();
-            ImGui.EndTabItem();
+            var status = statuses[provider];
+            ImGui.SameLine();
+            ImGui.AlignTextToFramePadding();
+            var colour = status.Connected ? Palette.GoodText : Palette.BadText;
+            using (ImRaii.PushFont(UiBuilder.IconFont))
+                ImGui.TextColored(colour, (status.Connected ? FontAwesomeIcon.Wifi : FontAwesomeIcon.Unlink).ToIconString());
+            HeaderStatusTooltip(status);
+            ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
+            ImGui.TextUnformatted(provider.DisplayName());
+            HeaderStatusTooltip(status);
         }
-        ImGui.EndTabBar();
+
+        const string alpha = "ALPHA TEST";
+        var style = ImGui.GetStyle();
+        var rightBlock = ImGui.GetFontSize() + style.ItemInnerSpacing.X + ImGui.CalcTextSize(alpha).X
+            + style.ItemSpacing.X + ImGui.GetFrameHeight();
+        ImGui.SameLine();
+        var right = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X - rightBlock;
+        if (right > ImGui.GetCursorPosX()) ImGui.SetCursorPosX(right);
+        ImGui.AlignTextToFramePadding();
+        using (ImRaii.PushFont(UiBuilder.IconFont))
+            ImGui.TextColored(Palette.WarnText, FontAwesomeIcon.Flask.ToIconString());
+        Tooltip("This plugin is still being tested. Sync behaviour may be unreliable.");
+        ImGui.SameLine(0, style.ItemInnerSpacing.X);
+        ImGui.TextColored(Palette.WarnText, alpha);
+        Tooltip("This plugin is still being tested. Sync behaviour may be unreliable.");
+        ImGui.SameLine();
+        DrawLegendButton();
+
+        ImGui.TextDisabled("Lightless and PlayerSync pauses can affect both directions. Agree on a preferred sync with the other player.");
+    }
+
+    private void HeaderStatusTooltip(ProviderStatus status)
+    {
+        Tooltip($"{status.Provider.DisplayName()}: {(status.Connected ? "Online" : $"Offline · {status.Description}")}\nClick to manage connections and priority in Settings.");
+        if (ImGui.IsItemClicked()) OpenSettings();
     }
 
     private void DrawSyncList()
@@ -95,7 +145,9 @@ public sealed partial class MainWindow : Window
         if (!ReferenceEquals(filteredSource, characters) || filteredSearch != query)
         {
             var filtered = characters.Where(c => query.Length == 0
-                || c.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+                || c.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || c.Pairs.Any(p => p.Uid.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || p.Label.Contains(query, StringComparison.OrdinalIgnoreCase))).ToArray();
             nearbyCharacters = filtered.Where(c => c.Nearby).ToArray();
             onlineCharacters = filtered.Where(c => c.Online && !c.Nearby).ToArray();
             offlineCharacters = filtered.Where(c => !c.Online && !c.Nearby).ToArray();
@@ -103,16 +155,18 @@ public sealed partial class MainWindow : Window
             filteredSource = characters;
             filteredSearch = query;
         }
-        ImGui.TextDisabled($"{characters.Count} cached duplicate character(s)");
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextDisabled($"{characters.Count} character(s) · {coordinator.Pairs.Count} pair(s)");
+        Tooltip("A pair is one player on one sync. Expand a character to see each pair.");
         if (coordinator.UnresolvedPauses > 0)
         {
             ImGui.SameLine();
-            ImGui.TextDisabled($"· {coordinator.UnresolvedPauses} saved pause(s) awaiting reconnection");
+            ImGui.TextDisabled($"· {coordinator.UnresolvedPauses} saved pause(s) waiting for reconnect");
         }
         ImGui.SameLine();
-        if (ImGui.SmallButton("Media for all pairs")) ImGui.OpenPopup("globalMedia");
-        Tooltip("Pause or resume animation, sound, and VFX sync for all pairs on connected services, including pairs currently offline. Changes are saved by each sync service. Disconnected services and future pairs are excluded.");
-        DrawMediaPopup("globalMedia", "All pairs on connected services", coordinator.Pairs, Enum.GetValues<SyncProvider>());
+        if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.SlidersH, "Media for all pairs")) ImGui.OpenPopup("globalMedia");
+        Tooltip("Pause or resume animation, sound and VFX sync for every pair on connected syncs, including offline pairs.");
+        DrawMediaPopup("globalMedia", "All pairs on connected syncs", coordinator.Pairs, Enum.GetValues<SyncProvider>());
 
         using var child = ImRaii.Child("DuplicateCharacters", Vector2.Zero, false);
         if (!child.Success) return;
@@ -120,7 +174,7 @@ public sealed partial class MainWindow : Window
         DrawList("Online", onlineCharacters, defaultOpen: false);
         DrawList("Offline", offlineCharacters, defaultOpen: false);
         if (characters.Count == 0)
-            ImGui.TextWrapped("Duplicates appear after the same character has been identified in view through two or more syncs. Once identified, they stay in this list when offline.");
+            ImGui.TextWrapped("No paired users are currently available. Connect a sync plugin to read its Nearby, Online and Offline users.");
         else if (filteredCount == 0)
             ImGui.TextDisabled("No characters match your search.");
     }
@@ -165,7 +219,7 @@ public sealed partial class MainWindow : Window
             ImGui.TableNextColumn();
             ImGui.TextWrapped(available.Length == 0 ? "No current plugin estimates are available."
                 : partial ? $"Includes available estimates from {available.Length} of {reports.Length} plugins. Some data is unavailable or still being calculated."
-                : "Sum of all three plugin estimates.");
+                : $"Sum of all {reports.Length} plugin estimates.");
             ImGui.EndTable();
         }
         ImGui.Spacing();
@@ -181,12 +235,8 @@ public sealed partial class MainWindow : Window
     private void DrawManagementButton()
     {
         var automatic = plugin.Configuration.AutomaticManagement;
-        var colour = automatic ? new Vector4(0.1f, 0.4f, 0.18f, 1f) : new Vector4(0.6f, 0.12f, 0.16f, 1f);
-        var hovered = colour + new Vector4(0.08f, 0.08f, 0.08f, 0);
-        var active = colour + new Vector4(0.04f, 0.04f, 0.04f, 0);
-        using var textColour = ImRaii.PushColor(ImGuiCol.Text, Vector4.One);
-        if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.SyncAlt,
-                automatic ? "Sync management: On" : "Sync management: Off", colour, active, hovered))
+        if (FilledIconTextButton(FontAwesomeIcon.SyncAlt, automatic ? "Sync management: On" : "Sync management: Off",
+                automatic ? Palette.GoodFill : Palette.NeutralFill))
             plugin.Coordinator.SetAutomaticManagement(!automatic);
     }
 
@@ -194,8 +244,6 @@ public sealed partial class MainWindow : Window
     {
         var coordinator = plugin.Coordinator;
         var statuses = coordinator.Providers.ToDictionary(p => p.Provider);
-        ImGui.TextDisabled("Sync priority · highest first");
-        Tooltip("Your priority order is saved automatically across logouts and plugin reloads.");
         // Snapshot the order so moving one row does not change the later rows during this frame.
         var order = plugin.Configuration.Priority.ToArray();
         for (var index = 0; index < order.Length; index++)
@@ -204,17 +252,17 @@ public sealed partial class MainWindow : Window
             using var id = ImRaii.PushId(provider.ToString());
             using (ImRaii.Disabled(index == 0))
                 if (ImGui.ArrowButton("up", ImGuiDir.Up)) coordinator.MovePriority(plugin.Configuration.Priority.IndexOf(provider), -1);
-            Tooltip("Move this sync higher in priority.");
+            Tooltip("Move up.");
             ImGui.SameLine();
             using (ImRaii.Disabled(index == order.Length - 1))
                 if (ImGui.ArrowButton("down", ImGuiDir.Down)) coordinator.MovePriority(plugin.Configuration.Priority.IndexOf(provider), 1);
-            Tooltip("Move this sync lower in priority.");
+            Tooltip("Move down.");
             ImGui.SameLine();
             var status = statuses[provider];
             DrawConnectionIndicator(status);
             ImGui.SameLine();
-            var green = plugin.Configuration.Theme == SyncTheme.PaperAndInk ? new Vector4(0.12f, 0.45f, 0.22f, 1) : ConnectedGreen;
-            var colour = status.Connected ? green : ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled];
+            ImGui.AlignTextToFramePadding();
+            var colour = status.Connected ? Palette.GoodText : ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled];
             ImGui.TextColored(colour, provider.DisplayName());
             DrawIntegrationBadge(status);
         }
@@ -232,16 +280,13 @@ public sealed partial class MainWindow : Window
             : requiredUnknown ? "Required: unable to check"
             : report.OptionalProblems > 0 ? $"Optional extras: {report.OptionalProblems} need attention"
             : report.Incomplete ? "Plugins: unable to check" : "Integrations";
-        var colour = report.RequiredProblems > 0 ? new Vector4(0.6f, 0.12f, 0.16f, 1)
-            : report.OptionalProblems > 0 && !requiredUnknown ? new Vector4(0.42f, 0.28f, 0.06f, 1)
-            : report.Incomplete ? new Vector4(0.25f, 0.28f, 0.33f, 1) : new Vector4(0.1f, 0.4f, 0.18f, 1);
+        var colour = report.RequiredProblems > 0 ? Palette.BadFill
+            : report.OptionalProblems > 0 && !requiredUnknown ? Palette.WarnFill
+            : report.Incomplete ? Palette.NeutralFill : Palette.GoodFill;
         var icon = report.RequiredProblems > 0 ? FontAwesomeIcon.ExclamationTriangle
             : report.OptionalProblems > 0 && !requiredUnknown ? FontAwesomeIcon.InfoCircle
             : report.Incomplete ? FontAwesomeIcon.QuestionCircle : FontAwesomeIcon.CheckCircle;
-        using (ImRaii.PushColor(ImGuiCol.Text, Vector4.One))
-            if (ImGuiComponents.IconButtonWithText(icon, label, colour,
-                    colour + new Vector4(0.04f, 0.04f, 0.04f, 0), colour + new Vector4(0.08f, 0.08f, 0.08f, 0)))
-                ImGui.OpenPopup("integrations");
+        if (FilledIconTextButton(icon, label, colour)) ImGui.OpenPopup("integrations");
 
         var missing = report.Plugins.Where(p => p.NeedsAttention).OrderByDescending(p => p.Required)
             .Select(p => $"{p.Name}: {p.StatusLabel}");
@@ -250,7 +295,7 @@ public sealed partial class MainWindow : Window
             : report.OptionalProblems > 0 ? "These extras are optional. Required plugins are ready."
             : report.Incomplete ? report.Notice ?? "Some plugin checks are incomplete."
             : "All checked integrations are ready.";
-        Tooltip($"{summary}\n{string.Join("\n", missing)}\nClick to see plugins, features, and how to fix them.");
+        Tooltip($"{summary}\n{string.Join("\n", missing)}\nClick for details and fixes.");
 
         if (!ImGui.BeginPopup("integrations")) return;
         var width = 440 * ImGuiHelpers.GlobalScale;
@@ -288,11 +333,9 @@ public sealed partial class MainWindow : Window
                      .ThenByDescending(p => p.State == IntegrationState.Unknown))
         {
             using var id = ImRaii.PushId(integration.Name);
-            var light = plugin.Configuration.Theme == SyncTheme.PaperAndInk;
-            var colour = integration.State == IntegrationState.Ready ? light ? new Vector4(0.12f, 0.45f, 0.22f, 1) : ConnectedGreen
+            var colour = integration.State == IntegrationState.Ready ? Palette.GoodText
                 : integration.State == IntegrationState.Unknown ? ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled]
-                : integration.Required ? light ? new Vector4(0.7f, 0.1f, 0.1f, 1) : new Vector4(1, 0.4f, 0.4f, 1)
-                : light ? new Vector4(0.5f, 0.32f, 0.02f, 1) : new Vector4(1, 0.8f, 0.4f, 1);
+                : integration.Required ? Palette.BadText : Palette.WarnText;
             ImGui.TextUnformatted(integration.Name);
             ImGui.SameLine();
             ImGui.TextColored(colour, integration.StatusLabel);
@@ -309,20 +352,20 @@ public sealed partial class MainWindow : Window
                 }
                 if (ImGui.SmallButton("Project"))
                     Util.OpenLink(resource.ProjectUrl);
-                Tooltip($"Open {resource.Name}'s project and documentation in your browser.\n{resource.ProjectUrl}");
+                Tooltip($"Open {resource.Name}'s project page.\n{resource.ProjectUrl}");
                 if (resource.RepositoryUrl != null)
                 {
                     ImGui.SameLine();
                     if (ImGui.SmallButton("Copy repo URL"))
                         ImGui.SetClipboardText(resource.RepositoryUrl);
-                    Tooltip($"Copy the custom repository URL for /xlsettings > Experimental > Custom Plugin Repositories. Add it and save before searching the installer.\n{resource.RepositoryUrl}");
+                    Tooltip($"Copy the custom repository URL for /xlsettings > Experimental.\n{resource.RepositoryUrl}");
                 }
                 if (integration.State != IntegrationState.Ready)
                 {
                     ImGui.SameLine();
                     if (ImGui.SmallButton("Find"))
                         Plugin.PluginInterface.OpenPluginInstallerTo(PluginInstallerOpenKind.AllPlugins, resource.SearchTerm);
-                    Tooltip($"Search All Plugins for {resource.SearchTerm}. This does not install anything automatically.");
+                    Tooltip($"Search All Plugins for {resource.SearchTerm}. Nothing is installed automatically.");
                 }
                 if (resource.RepositoryUrl == null)
                     ImGui.TextWrapped("Available in Dalamud's official plugin repository.");
@@ -336,50 +379,42 @@ public sealed partial class MainWindow : Window
         var coordinator = plugin.Coordinator;
         var progress = coordinator.ConnectionProgressFor(status.Provider);
         var connectionError = coordinator.ConnectionErrorFor(status.Provider);
-        var colour = status.Connected ? new Vector4(0.1f, 0.4f, 0.18f, 1f) : new Vector4(0.6f, 0.12f, 0.16f, 1f);
-        var hovered = colour + new Vector4(0.08f, 0.08f, 0.08f, 0);
-        var active = colour + new Vector4(0.04f, 0.04f, 0.04f, 0);
-        var size = new Vector2(ImGui.GetFrameHeight());
-        bool clicked;
-        using (ImRaii.PushColor(ImGuiCol.Text, Vector4.One))
-            clicked = ImGuiComponents.IconButton("connection", FontAwesomeIcon.Wifi, colour, active, hovered, size);
-
-        if (!status.Connected)
-        {
-            var min = ImGui.GetItemRectMin();
-            var max = ImGui.GetItemRectMax();
-            var inset = size.X * 0.22f;
-            var start = new Vector2(min.X + inset, max.Y - inset);
-            var end = new Vector2(max.X - inset, min.Y + inset);
-            var background = ImGui.IsItemActive() ? active : ImGui.IsItemHovered() ? hovered : colour;
-            var drawList = ImGui.GetWindowDrawList();
-            // Cut through the WiFi glyph before drawing the slash so the offline shape stays readable.
-            drawList.AddLine(start, end, ImGui.ColorConvertFloat4ToU32(background), 5 * ImGuiHelpers.GlobalScale);
-            drawList.AddLine(start, end, ImGui.ColorConvertFloat4ToU32(Vector4.One), 2 * ImGuiHelpers.GlobalScale);
-        }
+        var colour = status.Connected ? Palette.GoodFill : Palette.BadFill;
+        var clicked = FilledIconButton("connection", FontAwesomeIcon.Wifi, colour, new Vector2(ImGui.GetFrameHeight()));
+        if (!status.Connected) DrawOffSlash(colour);
 
         var description = status.Connected ? "Online" : $"Offline · {status.Description}";
         var action = progress != null ? progress
-            : status.Connected && status.CanDisconnect ? "Click to disconnect this plugin for all paired players."
-            : !status.Connected && status.CanReconnect ? "Click to resume this sync plugin using its existing server and account setup.\nSaved character pauses and automatic duplicate rules still apply."
+            : status.Connected && status.CanDisconnect ? "Click to disconnect this sync for all paired players. You will be asked to confirm."
+            : !status.Connected && status.CanReconnect ? "Click to reconnect using its existing server and account. Saved pauses and rules still apply."
             : $"Connection controls unavailable: {(string.IsNullOrEmpty(status.ConnectionUnavailableReason) ? status.Description : status.ConnectionUnavailableReason)}\nClick for details.";
         var details = $"{description}\n{action}";
         if (connectionError != null) details += $"\nConnection error: {connectionError}";
         Tooltip($"{status.Provider.DisplayName()}: {details}");
         if (clicked)
         {
-            if (progress == null && (status.Connected ? status.CanDisconnect : status.CanReconnect))
-                coordinator.SetProviderConnected(status.Provider, !status.Connected);
+            if (progress == null && status.Connected && status.CanDisconnect)
+            {
+                var provider = status.Provider;
+                RequestConfirmation($"Disconnect {provider.DisplayName()}?", string.Empty,
+                    $"{provider.DisplayName()} stops syncing with every paired player until you reconnect it. Characters using it switch to a fallback sync where one is available.",
+                    "Disconnect", () => coordinator.SetProviderConnected(provider, false));
+            }
+            else if (progress == null && !status.Connected && status.CanReconnect)
+                coordinator.SetProviderConnected(status.Provider, true);
             else ImGui.OpenPopup("connectionDetails");
         }
         if (!ImGui.BeginPopup("connectionDetails")) return;
         ImGui.TextUnformatted(status.Provider.DisplayName());
         ImGui.Separator();
-        ImGui.PushTextWrapPos(300 * ImGuiHelpers.GlobalScale);
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 300 * ImGuiHelpers.GlobalScale);
         ImGui.TextWrapped(details);
         ImGui.PopTextWrapPos();
         ImGui.EndPopup();
     }
+
+    private static float CharacterPauseWidth => ImGui.GetFontSize() + ImGui.GetStyle().ItemInnerSpacing.X
+        + 2 * ImGui.GetStyle().FramePadding.X + MathF.Max(ImGui.CalcTextSize("Pause all").X, ImGui.CalcTextSize("Resume").X);
 
     private void DrawList(string name, IReadOnlyList<DuplicateCharacter> characters, bool defaultOpen)
     {
@@ -395,22 +430,32 @@ public sealed partial class MainWindow : Window
         if (!open) return;
         if (characters.Count == 0)
         {
-            ImGui.TextDisabled($"No {name.ToLowerInvariant()} duplicate characters.");
+            ImGui.TextDisabled($"No {name.ToLowerInvariant()} users.");
             return;
         }
         using var id = ImRaii.PushId(name);
-        if (!ImGui.BeginTable("Characters", 5, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp)) return;
-        ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch, 1.5f);
-        var profileWidth = 3 * (ImGui.GetFrameHeight() + ImGui.CalcTextSize("W").X + ImGui.GetStyle().FramePadding.X)
-            + 2 * ImGui.GetStyle().ItemSpacing.X;
+        var style = ImGui.GetStyle();
+        var frame = ImGui.GetFrameHeight();
+        var scale = ImGuiHelpers.GlobalScale;
+        var profileWidth = 3 * (frame + ImGui.CalcTextSize("W").X + style.FramePadding.X) + 2 * style.ItemSpacing.X;
+        // Pause button, two recovery buttons and room for the error icon.
+        // Multi-sync rows instead get one pause button per sync (L/P/S).
+        var maxSyncs = characters.Max(c => c.Pairs.Count);
+        var actionsWidth = CharacterPauseWidth + MathF.Max(3 * (frame + style.ItemSpacing.X),
+            maxSyncs > 1 ? maxSyncs * (PauseLetterWidth + style.ItemSpacing.X) : 0);
+        var minimumWidth = 150 * scale + profileWidth + 120 * scale + frame + 110 * scale + actionsWidth
+            + 12 * style.CellPadding.X;
+        var flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp;
+        // Only scroll sideways when the window is genuinely too narrow.
+        var scroll = minimumWidth > ImGui.GetContentRegionAvail().X;
+        if (scroll) flags |= ImGuiTableFlags.ScrollX;
+        if (!ImGui.BeginTable("Characters", 6, flags, Vector2.Zero, scroll ? minimumWidth : 0)) return;
+        ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch, 1.6f);
         ImGui.TableSetupColumn("Profiles", ImGuiTableColumnFlags.WidthFixed, profileWidth);
-        ImGui.TableSetupColumn("Preferred sync", ImGuiTableColumnFlags.WidthStretch, 1);
-        ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthStretch, 1);
-        var controlWidth = MathF.Max(80 * ImGuiHelpers.GlobalScale,
-            MathF.Max(ImGui.CalcTextSize("Pause All").X, ImGui.CalcTextSize("Resume").X)
-            + 2 * ImGui.GetStyle().FramePadding.X)
-            + ImGui.CalcTextSize("Media…").X + 2 * ImGui.GetStyle().FramePadding.X + ImGui.GetStyle().ItemSpacing.X;
-        ImGui.TableSetupColumn("Control", ImGuiTableColumnFlags.WidthFixed, controlWidth);
+        ImGui.TableSetupColumn("Preferred sync", ImGuiTableColumnFlags.WidthStretch, 1.1f);
+        ImGui.TableSetupColumn("Media", ImGuiTableColumnFlags.WidthFixed, frame);
+        ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthStretch, 1.1f);
+        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actionsWidth);
         ImGui.TableHeadersRow();
         foreach (var character in characters) DrawCharacter(character);
         ImGui.EndTable();
@@ -428,13 +473,14 @@ public sealed partial class MainWindow : Window
         }
         var contentHeight = MathF.Max(ImGui.GetFrameHeight(),
             ImGui.GetTextLineHeight() + audioLines * ImGui.GetTextLineHeightWithSpacing());
-        if (needsRetry) contentHeight = MathF.Max(contentHeight, ImGui.GetTextLineHeightWithSpacing() + ImGui.GetTextLineHeight());
+        if (needsRetry) contentHeight = MathF.Max(contentHeight, ImGui.GetFrameHeightWithSpacing() + ImGui.GetTextLineHeight());
         // Audio and Retry create variable-height rows. Reserve each row's actual minimum
         // height, but submit its controls only when it intersects the child window's clip.
         ImGui.TableNextRow(ImGuiTableRowFlags.None, contentHeight + 2 * ImGui.GetStyle().CellPadding.Y);
         ImGui.TableNextColumn();
-        if (!ImGui.IsRectVisible(new Vector2(1, contentHeight))) return;
         using var id = ImRaii.PushId(character.Identity);
+        if (!ImGui.IsRectVisible(new Vector2(1, contentHeight))) return;
+        ImGui.AlignTextToFramePadding();
         ImGui.TextUnformatted(character.DisplayName);
         Tooltip($"Known on: {string.Join(", ", character.Providers.Select(p => p.DisplayName()))}");
         foreach (var pair in character.Pairs.Where(p => p.Audio.Recent))
@@ -442,8 +488,10 @@ public sealed partial class MainWindow : Window
             ImGui.TextDisabled(AudioLabel(pair));
             Tooltip(pair.Audio.Description);
         }
+
         ImGui.TableNextColumn();
         DrawProfiles(character);
+
         ImGui.TableNextColumn();
         var hasPreference = plugin.Configuration.PreferredProviders.TryGetValue(character.Identity, out var preferred);
         ImGui.SetNextItemWidth(-1);
@@ -461,37 +509,55 @@ public sealed partial class MainWindow : Window
             }
             ImGui.EndCombo();
         }
-        Tooltip("Used when automatic management is enabled. Your preferred sync is used when available for this character; otherwise, priority is used. This choice is saved across logouts and plugin reloads, including while offline.");
+        Tooltip("The sync to use for this character when management is on. Falls back to priority if unavailable. Saved across reloads.");
+
+        ImGui.TableNextColumn();
+        if (ImGuiComponents.IconButton("characterMediaButton", FontAwesomeIcon.SlidersH)) ImGui.OpenPopup("characterMedia");
+        Tooltip("Sound, VFX and Animations for this character, per sync.");
+        DrawMediaPopup("characterMedia", character.DisplayName, character.Pairs, character.Providers);
+
         ImGui.TableNextColumn();
         var paused = coordinator.IsCharacterPaused(character);
         var errors = character.Pairs.Select(p => (Pair: p, Error: coordinator.ErrorFor(p)))
             .Where(entry => entry.Error != null).ToArray();
         var externalChanges = character.Pairs.Any(p => plugin.Configuration.AutomaticExceptions.Contains(p.Key));
-        ImGui.TextUnformatted(errors.Length > 0 || externalChanges ? "Needs attention" : StateFor(character, paused));
         if (errors.Length > 0)
-            Tooltip(string.Join("\n", errors.Select(entry => $"{entry.Pair.Provider.DisplayName()}: {entry.Error}")));
-        else if (externalChanges)
-            Tooltip("A sync was changed in its original plugin. Changes to that route are suspended. Retry enables management again; pauses made in the original sync plugin are preserved.");
-        else if (!character.Online)
-            Tooltip("No sync currently reports this character online and they are not in view. Pause and Resume choices are saved for reconnection.");
-        else if (coordinator.IsKeepingFallback(character.Identity))
-            Tooltip("Keeping the current fallback sync until this character leaves Nearby and returns. Change the preferred sync or priority to switch immediately.");
+        {
+            var errorText = string.Join("\n", errors.Select(entry => $"{entry.Pair.Provider.DisplayName()}: {entry.Error}"));
+            WarningIcon(errorText);
+            ImGui.SameLine();
+            ImGui.TextColored(Palette.BadText, "Error");
+            Tooltip(errorText);
+        }
+        else
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(externalChanges ? "Changed in plugin" : StateFor(character, paused));
+            if (externalChanges)
+                Tooltip("A pair was changed in its own sync plugin, so the manager leaves it alone. Retry hands it back; pauses made in the plugin are kept.");
+            else if (!character.Online)
+                Tooltip("No sync reports this character online. Pause and Resume choices are saved for later.");
+            else if (coordinator.IsKeepingFallback(character.Identity))
+                Tooltip("Keeping the fallback sync until this character leaves Nearby and returns.");
+        }
         if (errors.Length > 0 || externalChanges)
         {
             if (ImGui.SmallButton("Retry"))
                 foreach (var pair in character.Pairs) coordinator.UseAutomaticRules(pair);
-            Tooltip("Retry this character's saved choice and enable automatic rules again. Existing external pauses are preserved.");
+            Tooltip("Try the saved choice again and re-enable automatic rules. Pauses made in the plugin are kept.");
         }
+
         ImGui.TableNextColumn();
-        if (ImGui.Button("Media…")) ImGui.OpenPopup("characterMedia");
-        Tooltip("Pause or resume animations, sounds, and VFX for this character across identified syncs or for one plugin.");
-        ImGui.SameLine();
         var canResume = coordinator.CanResumeCharacter(character);
-        if (ImGui.Button(canResume ? "Resume" : "Pause All", new Vector2(-1, 0))) coordinator.SetCharacterPaused(character, !canResume);
+        if (FilledIconTextButton(canResume ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause, canResume ? "Resume" : "Pause all",
+                canResume ? Palette.WarnFill : Palette.NeutralFill, new Vector2(CharacterPauseWidth, 0)))
+            coordinator.SetCharacterPaused(character, !canResume);
         Tooltip(canResume
-            ? "Release this character's manual or retained manager pauses. If management is on, the preferred available sync stays active. Pauses made in the original sync plugins are preserved."
-            : "Pause this character on every identified sync. This choice is saved even while offline.");
-        DrawMediaPopup("characterMedia", character.DisplayName, character.Pairs, character.Providers);
+            ? "Release this character's pauses made by the manager. Pauses made in the sync plugins are kept."
+            : "Pause this character on every sync. Saved even while offline.");
+        if (character.Pairs.Count == 1) { ImGui.SameLine(); DrawPairRecovery(character.Pairs[0]); }
+        else
+            foreach (var pair in character.Pairs) { ImGui.SameLine(); DrawPairPauseLetter(pair); }
     }
 
     private void DrawProfiles(DuplicateCharacter character)
@@ -508,31 +574,28 @@ public sealed partial class MainWindow : Window
             // profile state for display only; do not assign its identity or enable character actions.
             var historicalPair = pair == null ? coordinator.Pairs.FirstOrDefault(p => p.Provider == provider
                 && p.CharacterIdentity == null && p.Profile.Availability == ProfileAvailability.Paused
-                && plugin.Configuration.DuplicateCharacters[character.Identity].Routes.ContainsKey(p.Key)) : null;
+                && plugin.Configuration.DuplicateCharacters.GetValueOrDefault(character.Identity)?.Routes.ContainsKey(p.Key) == true) : null;
             var status = pair?.Profile ?? new(ProfileAvailability.Unknown,
                 "This sync has no currently identified pair for this character. Reconnect it or wait until the character is identified again.");
             if (historicalPair != null)
                 status = historicalPair.Profile with { Description = historicalPair.Profile.Description
                     + " This is the last known pair account; its current character identity cannot be verified while paused." };
             var present = status.Availability is ProfileAvailability.Available or ProfileAvailability.Cached;
-            var colour = status.Availability == ProfileAvailability.Paused ? new Vector4(0.7f, 0.35f, 0.04f, 1)
-                : present ? new Vector4(0.1f, 0.4f, 0.18f, 1)
-                : new Vector4(0.25f, 0.28f, 0.33f, 1);
+            var colour = status.Availability == ProfileAvailability.Paused ? Palette.WarnFill
+                : present ? Palette.GoodFill : Palette.NeutralFill;
             var icon = status.Availability == ProfileAvailability.Paused ? FontAwesomeIcon.PauseCircle
                 : present ? FontAwesomeIcon.AddressCard
                 : status.Availability == ProfileAvailability.NoProfile ? FontAwesomeIcon.Ban
                 : status.Availability == ProfileAvailability.Unavailable ? FontAwesomeIcon.ExclamationCircle
                 : FontAwesomeIcon.QuestionCircle;
-            var label = provider switch { SyncProvider.Lightless => "L", SyncProvider.Snowcloak => "S", _ => "P" };
             bool clicked;
             using (ImRaii.PushStyle(ImGuiStyleVar.DisabledAlpha,
                        status.Availability == ProfileAvailability.Paused ? 1f : ImGui.GetStyle().DisabledAlpha))
             using (ImRaii.Disabled(!status.CanOpen))
-            using (ImRaii.PushColor(ImGuiCol.Text, Vector4.One))
-                clicked = ImGuiComponents.IconButtonWithText(icon, label, colour,
-                    colour + new Vector4(0.04f, 0.04f, 0.04f, 0), colour + new Vector4(0.08f, 0.08f, 0.08f, 0));
+                clicked = FilledIconTextButton(icon, UiPalette.ProviderLetter(provider), colour);
+            DrawProviderStripe(provider);
             var error = pair == null ? null : coordinator.ProfileErrorFor(pair);
-            var action = status.CanOpen ? "Click to open this sync's own profile viewer. It may load the profile and images."
+            var action = status.CanOpen ? "Click to open this sync's profile viewer."
                 : string.IsNullOrEmpty(status.OpenUnavailableReason) ? "No current pair is available to open." : status.OpenUnavailableReason;
             Tooltip($"{provider.DisplayName()} · {status.Label}\n{status.Description}\n{action}"
                 + (error == null ? string.Empty : $"\nCould not open: {error}"));
@@ -540,29 +603,40 @@ public sealed partial class MainWindow : Window
                 ImGui.OpenPopup("profileError");
             if (!ImGui.BeginPopup("profileError")) continue;
             ImGui.TextUnformatted($"{provider.DisplayName()} · Profile");
-            ImGui.PushTextWrapPos(320 * ImGuiHelpers.GlobalScale);
+            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 320 * ImGuiHelpers.GlobalScale);
             ImGui.TextWrapped(pair == null ? "This pair is no longer available." : coordinator.ProfileErrorFor(pair) ?? "Try opening the profile again.");
             ImGui.PopTextWrapPos();
             ImGui.EndPopup();
         }
     }
 
+    /// <summary>Marks the last item with the sync's accent colour along its bottom edge.</summary>
+    private static void DrawProviderStripe(SyncProvider provider)
+    {
+        var min = ImGui.GetItemRectMin();
+        var max = ImGui.GetItemRectMax();
+        var height = 3 * ImGuiHelpers.GlobalScale;
+        ImGui.GetWindowDrawList().AddRectFilled(new Vector2(min.X, max.Y - height), max,
+            ImGui.ColorConvertFloat4ToU32(UiPalette.ProviderAccent(provider)));
+    }
+
     private string StateFor(DuplicateCharacter character, bool paused)
     {
         var coordinator = plugin.Coordinator;
         if (character.Pairs.Any(coordinator.IsPending)) return "Updating…";
+        if (character.Pairs.Any(coordinator.IsRetrying)) return "Retrying…";
         if (!character.Online) return paused ? "Pause saved" : "Offline";
         if (paused)
             return character.Pairs.Count > 0 && character.Pairs.All(p => p.OwnPaused || p.ManagerFullyHeld || p.ExternalHold)
-                ? "Paused" : "Pause queued";
-        if (coordinator.IsWaitingForReconnect(character.Identity)) return "Waiting for reconnect…";
+                ? "Paused" : "Pausing…";
+        if (coordinator.IsWaitingForReconnect(character.Identity)) return "Waiting for reconnect";
         if (character.Pairs.Any(p => plugin.Configuration.OwnedPauses.TryGetValue(p.Key, out var owned) && owned.RestoreRequested))
             return "Resuming…";
-        if (character.Pairs.Count == 0) return "Awaiting sync";
+        if (character.Pairs.Count == 0) return "Not identified";
         var active = character.Pairs.Where(p => p.Online && !p.OwnPaused && !p.OtherPaused && !p.ManagerHeld && !p.ExternalHold).ToArray();
-        if (active.Length == 0) return "Paused in sync";
+        if (active.Length == 0) return "Paused elsewhere";
         if (!plugin.Configuration.AutomaticManagement) return "Syncing";
-        return coordinator.IsKeepingFallback(character.Identity) ? "Managed · fallback" : "Managed";
+        return coordinator.IsKeepingFallback(character.Identity) ? "Managed (fallback)" : "Managed";
     }
 
     private static void Tooltip(string text)

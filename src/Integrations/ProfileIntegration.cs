@@ -11,6 +11,8 @@ internal sealed class ProfileIntegration
     private readonly object? manager;
     private readonly object? viewer;
     private readonly MethodInfo? openProfile;
+    private readonly Action<object>? publishOpen;
+    private readonly Type? pairType;
     private ILookup<string, object>? snowProfiles;
 
     internal ProfileIntegration(object plugin, SyncProvider provider)
@@ -44,9 +46,38 @@ internal sealed class ProfileIntegration
             openProfile = viewer?.GetType().GetMethods(ReflectionAccess.Members).FirstOrDefault(m =>
                 m.Name == "OpenProfile" && m.ReturnType == typeof(void) && m.GetParameters() is [{ ParameterType: var type }]
                 && type.Name == "Pair");
+            pairType = openProfile?.GetParameters()[0].ParameterType;
+            // Lightless registers IdDisplayHandler as scoped, so the root provider may not return it.
+            // Its OpenProfile only publishes ProfileOpenRequestedMessage on the singleton mediator; do the same.
+            if (openProfile == null && provider == SyncProvider.Lightless)
+                publishOpen = CreateLightlessPublisher(assembly, services, out pairType);
         }
         catch { }
     }
+
+    private static Action<object>? CreateLightlessPublisher(Assembly assembly, IServiceProvider services, out Type? pairType)
+    {
+        pairType = null;
+        var mediatorType = assembly.GetType("LightlessSync.Services.Mediator.LightlessMediator");
+        var messageType = assembly.GetType("LightlessSync.Services.Mediator.ProfileOpenRequestedMessage");
+        var mediator = mediatorType == null ? null : services.GetService(mediatorType);
+        if (mediator == null || messageType == null) return null;
+        var ctor = messageType.GetConstructors().FirstOrDefault(c => c.GetParameters() is [{ ParameterType.Name: "Pair" }, ..] ps
+            && ps.Skip(1).All(p => p.HasDefaultValue));
+        var publish = mediatorType!.GetMethods().FirstOrDefault(m => m.Name == "Publish" && m.IsGenericMethodDefinition
+            && m.GetParameters().Length == 1)?.MakeGenericMethod(messageType);
+        if (ctor == null || publish == null) return null;
+        var parameters = ctor.GetParameters();
+        pairType = parameters[0].ParameterType;
+        return pair =>
+        {
+            var args = parameters.Select((_, i) => i == 0 ? pair : Type.Missing).ToArray();
+            publish.Invoke(mediator, [ctor.Invoke(args)]);
+        };
+    }
+
+    private bool CanOpenPair(object pair) =>
+        pairType?.IsInstanceOfType(pair) == true && ((viewer != null && openProfile != null) || publishOpen != null);
 
     internal void Refresh()
     {
@@ -65,7 +96,7 @@ internal sealed class ProfileIntegration
 
     internal ProfileStatus Read(object pair, object user, bool ownPaused, bool otherPaused)
     {
-        var canOpen = viewer != null && openProfile?.GetParameters()[0].ParameterType.IsInstanceOfType(pair) == true;
+        var canOpen = CanOpenPair(pair);
         var reason = canOpen ? string.Empty : "This plugin version's profile viewer is unavailable.";
         try
         {
@@ -96,12 +127,13 @@ internal sealed class ProfileIntegration
 
     internal void Open(object pair)
     {
-        if (viewer == null || openProfile == null || !openProfile.GetParameters()[0].ParameterType.IsInstanceOfType(pair))
+        if (!CanOpenPair(pair))
             throw new NotSupportedException("This sync's profile viewer is unavailable in the installed version.");
         if (provider == SyncProvider.Snowcloak && string.IsNullOrWhiteSpace(ReflectionAccess.Text(ReflectionAccess.Read(pair, "Ident"))))
             throw new InvalidOperationException("Snowcloak has not identified this character yet.");
         // Use the same UI handler as the native pair list, including its visibility preferences.
-        openProfile.Invoke(viewer, [pair]);
+        if (openProfile != null && viewer != null) openProfile.Invoke(viewer, [pair]);
+        else publishOpen!(pair);
     }
 
     private static ProfileStatus ReadPlayerSync(object pair, object user)

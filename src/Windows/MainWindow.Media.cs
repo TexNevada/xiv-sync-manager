@@ -16,14 +16,12 @@ public sealed partial class MainWindow
         if (!ImGui.BeginPopup(popup)) return;
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 540 * ImGuiHelpers.GlobalScale);
         ImGui.TextUnformatted(title);
-        ImGui.TextWrapped("Choose which mod types may sync. Restrictions work in both directions. Resume removes your restriction; the other player's restrictions still apply.");
-        ImGui.TextDisabled("These choices are saved by the sync services and remain after closing this manager.");
         ImGui.Separator();
-        DrawMediaControls("All sync plugins", pairs);
-        foreach (var provider in plugin.Configuration.Priority.Where(providers.Contains))
+        var listed = plugin.Configuration.Priority.Where(providers.Contains).ToArray();
+        if (listed.Length > 1) { DrawMediaControls("All syncs", pairs); ImGui.Separator(); }
+        foreach (var provider in listed)
         {
             using var id = ImRaii.PushId(provider.ToString());
-            ImGui.Separator();
             var routes = pairs.Where(p => p.Provider == provider).ToArray();
             DrawMediaControls(provider.DisplayName(), routes);
         }
@@ -36,7 +34,8 @@ public sealed partial class MainWindow
                          .Select(p => $"{p.Provider.DisplayName()}: {plugin.Coordinator.MediaErrorFor(p)}")))
                 ImGui.TextWrapped("Could not update: " + error);
         ImGui.Separator();
-        ImGui.TextWrapped("Only listed pairs on connected services are changed. Disconnected services and future pairs are excluded. Normal game effects can remain; this controls synced animation, sound, and VFX mods. Individual choices override syncshell defaults where the sync supports that.");
+        ImGui.TextDisabled("Green = on, amber = off, grey = mixed or N/A. Saved by the sync plugins.");
+        Tooltip("Restrictions work in both directions; you can't lift the other player's. Only listed pairs on connected syncs change. Individual choices override syncshell defaults where the sync supports it.");
         ImGui.PopTextWrapPos();
         ImGui.EndPopup();
     }
@@ -44,36 +43,36 @@ public sealed partial class MainWindow
     private void DrawMediaControls(string title, IReadOnlyList<PairSnapshot> pairs)
     {
         var coordinator = plugin.Coordinator;
-        ImGui.TextUnformatted(title);
+        using var id = ImRaii.PushId(title);
         var editable = pairs.Where(p => p.Media.CanEdit).ToArray();
         var busy = editable.Any(p => !coordinator.CanChangeMedia(p));
-        for (var index = 0; index < 3; index++)
+        foreach (var kind in new[] { MediaKind.Sounds, MediaKind.Vfx, MediaKind.Animations })
         {
-            var kind = index switch { 0 => MediaKind.Animations, 1 => MediaKind.Sounds, _ => MediaKind.Vfx };
-            var label = index switch { 0 => "Animations", 1 => "Sounds", _ => "VFX" };
+            if (kind != MediaKind.Sounds) ImGui.SameLine();
+            var label = MediaLabel(kind);
             var allPaused = editable.Length > 0 && editable.All(p => p.Media.Disabled.HasFlag(kind));
             var mixed = editable.Any(p => p.Media.Disabled.HasFlag(kind)) && !allPaused;
             var otherPaused = editable.Count(p => p.Media.OtherDisabled.HasFlag(kind));
-            if (index > 0) ImGui.SameLine();
-            var colour = allPaused ? new Vector4(0.6f, 0.12f, 0.16f, 1) : new Vector4(0.1f, 0.4f, 0.18f, 1);
+            bool? on = editable.Length == 0 || mixed ? null : !allPaused;
             using (ImRaii.Disabled(editable.Length == 0 || busy))
-            using (ImRaii.PushColor(ImGuiCol.Button, colour))
-                if (ImGui.Button($"{(allPaused ? "Resume" : "Pause")} {label}{(mixed ? " (mixed)" : "")}##{title}{kind}"))
+                if (MediaToggle(kind, on))
                     coordinator.SetMedia(editable, kind, !allPaused);
-            Tooltip(editable.Length == 0 ? "No editable pairs are available on this sync."
+            Tooltip(editable.Length == 0 ? $"{label}: N/A. No editable pairs are available on this sync."
                 : busy ? "Wait for pending sync or media changes to finish."
-                : $"{(allPaused ? "Remove your restriction" : "Disable this mod type")} for {editable.Length} pair(s)."
-                    + (mixed ? " Some pairs already have this restriction." : "")
+                : $"{label}: {(allPaused ? "off" : mixed ? "mixed" : "on")}. Click to {(allPaused ? "enable" : "disable")} for {editable.Length} pair(s)."
                     + (otherPaused > 0 ? $"\n{otherPaused} pair(s) also have this disabled on the other player's side. You cannot remove their restriction." : ""));
         }
-        if (busy) ImGui.TextDisabled("Updating…");
-        var theirRestrictions = new[] { MediaKind.Animations, MediaKind.Sounds, MediaKind.Vfx }
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(title);
+        if (busy) { ImGui.SameLine(); ImGui.TextDisabled("Updating…"); }
+        var theirRestrictions = new[] { MediaKind.Sounds, MediaKind.Vfx, MediaKind.Animations }
             .Where(kind => editable.Any(p => p.Media.OtherDisabled.HasFlag(kind)))
-            .Select(kind => kind == MediaKind.Vfx ? "VFX" : kind.ToString());
+            .Select(MediaLabel);
         if (theirRestrictions.Any())
-            ImGui.TextWrapped("The other side has restrictions on: " + string.Join(", ", theirRestrictions) + ". Resume cannot remove those.");
+            ImGui.TextDisabled("Off on their side: " + string.Join(", ", theirRestrictions));
         foreach (var unavailable in pairs.Where(p => !p.Media.CanEdit).Select(p => p.Media.Description).Distinct())
-            ImGui.TextWrapped("Controls unavailable: " + unavailable);
+            ImGui.TextDisabled("N/A: " + unavailable);
         if (pairs.Count == 0) ImGui.TextDisabled("Disconnected or no identified pair.");
     }
 
@@ -88,7 +87,7 @@ public sealed partial class MainWindow
             using var id = ImRaii.PushId(pair.Key);
             ImGui.Separator();
             ImGui.TextUnformatted(pair.CharacterName ?? (pair.PlayerName.Length > 0 ? pair.PlayerName : pair.Label + " (account)"));
-            ImGui.TextColored(pair.Audio.Playing ? ConnectedGreen : ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled], AudioLabel(pair));
+            ImGui.TextColored(pair.Audio.Playing ? Palette.GoodText : ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled], AudioLabel(pair));
             Tooltip(pair.Audio.Description);
             ImGui.SameLine();
             if (ImGui.SmallButton("Media…")) ImGui.OpenPopup("audioMedia");
