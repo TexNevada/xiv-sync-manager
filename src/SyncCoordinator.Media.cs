@@ -195,10 +195,10 @@ public sealed partial class SyncCoordinator
         Plugin.Log.Warning(cause, "[Media] Could not change {Provider} pair permissions.", ParseProvider(key)?.DisplayName() ?? "unknown sync");
     }
 
-    private void UpdateAudioHistory()
+    private void UpdateAudioHistory(IReadOnlyList<PairSnapshot> pairs)
     {
         var now = DateTime.UtcNow;
-        foreach (var pair in Pairs)
+        foreach (var pair in pairs)
         {
             if (pair.Audio.Playing && !string.IsNullOrEmpty(pair.Ident)) audioHistory[pair.Key] = (pair.Ident, now);
             if (audioHistory.TryGetValue(pair.Key, out var previous) && previous.Ident == pair.Ident)

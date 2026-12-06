@@ -40,7 +40,10 @@ internal static class CharacterIndexRetention
         Dictionary<string, IndexedCharacterActivity> activities, IEnumerable<string> indexedIdentities,
         IEnumerable<(string Identity, bool Online)> presence, DateTime now)
     {
-        var indexed = indexedIdentities.Where(i => !string.IsNullOrEmpty(i)).ToHashSet(StringComparer.Ordinal);
+        // Callers that cache a filtered ordinal set skip rebuilding it on every refresh.
+        var indexed = indexedIdentities is HashSet<string> set && ReferenceEquals(set.Comparer, StringComparer.Ordinal)
+            && !set.Contains(string.Empty)
+            ? set : indexedIdentities.Where(i => !string.IsNullOrEmpty(i)).ToHashSet(StringComparer.Ordinal);
         var changed = false;
         foreach (var identity in indexed)
         {
@@ -55,7 +58,10 @@ internal static class CharacterIndexRetention
                 changed = true;
             }
         }
-        foreach (var identity in activities.Keys.Where(i => !indexed.Contains(i)).ToArray())
+        List<string>? stale = null;
+        foreach (var identity in activities.Keys)
+            if (!indexed.Contains(identity)) (stale ??= []).Add(identity);
+        foreach (var identity in stale ?? [])
         {
             activities.Remove(identity);
             changed = true;

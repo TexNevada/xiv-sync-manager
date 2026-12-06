@@ -67,6 +67,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
             if (!Configuration.Priority.Contains(provider)) Configuration.Priority.Add(provider);
 
         Coordinator = new(Configuration);
+        // Migrations and defaults are not restoration records; write them off the load path.
+        if (!Coordinator.StartupSaved) Configuration.SaveBackground();
         mainWindow = new(this);
         windows.AddWindow(mainWindow);
         PluginInterface.UiBuilder.Draw += DrawWindows;
