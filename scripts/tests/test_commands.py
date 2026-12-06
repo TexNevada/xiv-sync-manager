@@ -15,7 +15,7 @@ class CommandTests(unittest.TestCase):
                 name = names[0]
                 self.assertRegex(source, rf'CommandManager\.AddHandler\({name}, new CommandInfo\(OnCommand\)')
                 self.assertIn(f'CommandManager.RemoveHandler({name});', source)
-        self.assertIn('args.Trim().Equals("config", StringComparison.OrdinalIgnoreCase)', source)
+        self.assertIn('argument.Equals("config", StringComparison.OrdinalIgnoreCase)', source)
 
 
 if __name__ == '__main__':
