@@ -78,7 +78,7 @@
 - Retries failed pause/restoration requests at 30-second intervals for three retries, then every five minutes. Running requests are never duplicated. Deliberate native changes remain preserved and can be explicitly returned to management with Retry; failures no longer stop at a **Needs attention** state.
 - Saves pause-restoration records and retries unfinished restoration after reconnection or reload.
 - Turning management Off keeps existing pauses in place and stops automatic pause/resume decisions. Resume releases a character's retained manager pauses; turning management On reapplies the saved rules.
-- Keeps provider pauses in place when the plugin unloads by default. The **Release manager pauses when XIV Sync Manager unloads** setting opts into cleanup.
+- Keeps provider pauses in place when the plugin unloads by default. The **Resume all paused syncs when XSM is disabled or updated** setting opts into cleanup.
 - **Settings gear:** opens settings beside the main window's title-bar controls.
 - **Stale index expiry:** None, 7/30/60/90/180 days, or one calendar year; defaults to 30 days for settings without a saved choice. Persists last-seen Online across reloads, independent of Nearby; removes expired character associations while retaining pause-restoration records and saved preferences. Existing entries begin tracking on upgrade.
 - **Clear cache:** removes indexed characters, observations, saved manual pauses, and cached error/retry state.

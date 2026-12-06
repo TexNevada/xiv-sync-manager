@@ -77,12 +77,12 @@ public sealed partial class MainWindow
         ImGui.TextWrapped("When a sync reconnects, keep the working fallback until the character leaves Nearby and returns. Off switches back to the preferred sync as soon as it is available.");
         ImGui.Spacing();
         var restorePauses = plugin.Configuration.RestorePausesOnUnload;
-        if (BoldCheckbox("Release manager pauses when XIV Sync Manager unloads", ref restorePauses))
+        if (BoldCheckbox("Resume all paused syncs when XSM is disabled or updated", ref restorePauses))
         {
             plugin.Configuration.RestorePausesOnUnload = restorePauses;
             plugin.Configuration.Save();
         }
-        ImGui.TextWrapped("Off by default. Disabling or updating XIV Sync Manager leaves sync pauses in place. Each sync plugin can still change its own state.");
+        ImGui.TextWrapped("Off by default. When enabled, XSM releases only the pauses it applied. Each sync plugin can still change its own state.");
         ImGui.Spacing();
         ImGui.TextUnformatted("Delete stale indexed characters after");
         var retention = Array.IndexOf(RetentionOptions, plugin.Configuration.StaleIndexRetention);
@@ -92,6 +92,11 @@ public sealed partial class MainWindow
                 "7 days\0" + "30 days\0" + "60 days\0" + "90 days\0" + "180 days\0" + "1 year\0"))
             plugin.Coordinator.SetStaleIndexRetention(RetentionOptions[retention]);
         ImGui.TextWrapped("Counted from the last time any sync reported the character online. Being nearby alone does not reset it.");
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        DrawDiagnostics();
         ImGui.Spacing();
         ImGui.Separator();
         ImGui.Spacing();

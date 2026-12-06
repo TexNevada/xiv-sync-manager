@@ -32,8 +32,11 @@ public sealed partial class SyncCoordinator
     private readonly Dictionary<SyncProvider, (bool Available, bool Connected, string Description)> loggedProviderStates = [];
     private bool rebuildDuplicateCache = true;
     private DateTime nextIndexActivitySave;
+    private DateTime nextIndexSave;
     private DateTime nextIndexExpiryCheck;
     private bool indexActivityDirty;
+    private bool indexSaveDue;
+    private HashSet<string>? indexedIdentities;
     private HashSet<string> onlineIndexedCharacters = new(StringComparer.Ordinal);
     private HashSet<string> visibleCharacters = new(StringComparer.Ordinal);
     private bool stopping;
@@ -73,6 +76,7 @@ public sealed partial class SyncCoordinator
         // Keep captured LINQ variables in the rebuild method so the cached getter does
         // not allocate a closure on every draw, even when it returns early.
         var byCharacter = Pairs.ToLookup(p => p.CharacterIdentity ?? AccountIdentity(p), StringComparer.Ordinal);
+        var now = DateTime.UtcNow;
         characters = configuration.DuplicateCharacters.Keys.Concat(byCharacter.Select(g => g.Key))
             .Distinct(StringComparer.Ordinal).Select(identity =>
         {
@@ -80,28 +84,42 @@ public sealed partial class SyncCoordinator
             var cached = configuration.DuplicateCharacters.GetValueOrDefault(identity);
             var display = identified.Select(p => p.CharacterName).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n))
                 ?? cached?.DisplayName ?? identified[0].Label;
-            return new DuplicateCharacter(identity, display,
+            // Sections are debounced so a brief visibility or connection flap does not move rows.
+            // A character no sync reports any more has nothing to flap, so it moves at once.
+            var (online, nearby) = sections.Stabilize(identity,
                 visibleCharacters.Contains(identity) || identified.Any(p => p.Online || p.Visible),
+                visibleCharacters.Contains(identity) || identified.Any(p => p.Visible), now, identified.Length == 0);
+            return new DuplicateCharacter(identity, display, online,
                 (cached?.Routes.Values.AsEnumerable() ?? []).Concat(identified.Select(p => p.Provider)).Distinct()
                     .OrderBy(p => configuration.Priority.IndexOf(p)).ToArray(), identified)
             {
-                Nearby = visibleCharacters.Contains(identity) || identified.Any(p => p.Visible),
+                Nearby = nearby,
             };
         }).OrderBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase).ToArray();
+        sections.EndPass();
         charactersDirty = false;
     }
+
+    internal static readonly TimeSpan SectionHold = TimeSpan.FromSeconds(3);
+    private readonly SectionStabilizer sections = new(SectionHold);
 
     public SyncCoordinator(Configuration configuration)
     {
         this.configuration = configuration;
         // Keep owned pauses across reloads. Explicit restorations and temporary cycles still finish.
+        // Only write synchronously when a restoration record actually changed.
+        var changed = false;
         foreach (var (key, owned) in configuration.OwnedPauses)
         {
+            changed |= !owned.LocalHold && owned.PauseChange != null;
             RememberUnconfirmedPause(key, owned);
-            if (owned.NativeCycle) owned.RestoreRequested = true;
+            if (owned.NativeCycle && !owned.RestoreRequested) { owned.RestoreRequested = true; changed = true; }
         }
-        configuration.Save();
+        if (changed) configuration.Save();
+        StartupSaved = changed;
     }
+
+    public bool StartupSaved { get; }
 
     public void RefreshSoon()
     {
@@ -139,6 +157,7 @@ public sealed partial class SyncCoordinator
                     var stepStarted = Stopwatch.GetTimestamp();
                     var more = refresh.MoveNext();
                     var stepElapsed = Stopwatch.GetElapsedTime(stepStarted);
+                    if (StepTimingEnabled) RecordStepTiming(more ? refresh.Current : "Finish refresh", stepElapsed);
                     if (stepElapsed > longestStep)
                     {
                         longestStep = stepElapsed;
@@ -186,20 +205,21 @@ public sealed partial class SyncCoordinator
             pairs.AddRange(providerPairs);
             yield return "Combine provider pairs";
         }
-        Pairs = pairs.ToArray();
+        var staged = pairs.ToArray();
 
         FinishConnections();
         yield return "Finish connection changes";
-        AssociateCharacters();
-        yield return "Associate characters and update index";
+        // The UI draws between frames. Identify characters and restore recent audio on the
+        // staged snapshot first, so a half-built snapshot never regroups or resizes rows.
+        foreach (var step in AssociateCharacters(staged)) yield return step;
+        UpdateAudioHistory(staged);
+        Pairs = staged;
+        yield return "Publish completed snapshot";
         FinishOperations();
         yield return "Confirm pause and resume changes";
-        UpdateAudioHistory();
-        yield return "Update recent audio";
         FinishMediaOperations();
         yield return "Confirm media changes";
-        ObserveExternalChanges();
-        yield return "Observe external permission changes";
+        foreach (var step in ObserveExternalChangesIncrementally()) yield return step;
         FinishCycles(DateTime.UtcNow);
         yield return "Advance confirmed native cycles";
         automaticPauses = duplicatePolicy.GetAutomaticPauses(Pairs.Where(p => !p.ZoneSyncOnly).ToArray(), configuration, Providers, visibleCharacters);
@@ -245,21 +265,29 @@ public sealed partial class SyncCoordinator
         else Plugin.Log.Info("[Connections] {Provider}: {Description}", status.Provider.DisplayName(), status.Description);
     }
 
-    private void AssociateCharacters()
+    private const int PairsPerStep = 256;
+
+    private IEnumerable<string> AssociateCharacters(IReadOnlyList<PairSnapshot> staged)
     {
-        charactersDirty = true;
+        // Copy object-table values now: game objects can despawn before a later chunk runs.
         var players = Plugin.ObjectTable.OfType<IPlayerCharacter>()
-            .Where(p => p.Address != nint.Zero && p.HomeWorld.RowId != 0).GroupBy(p => p.Address).ToDictionary(g => g.Key, g => g.First());
-        visibleCharacters = players.Values.Select(p => $"{p.Name.TextValue}@{p.HomeWorld.RowId}").ToHashSet(StringComparer.Ordinal);
-        var changed = false;
-        foreach (var pair in Pairs)
-        {
-            if (pair.Visible && pair.Address != nint.Zero && players.TryGetValue(pair.Address, out var player)
-                && pair.PlayerName == player.Name.TextValue)
+            .Where(p => p.Address != nint.Zero && p.HomeWorld.RowId != 0).GroupBy(p => p.Address)
+            .ToDictionary(g => g.Key, g =>
             {
-                var name = player.Name.TextValue;
-                var identity = $"{name}@{player.HomeWorld.RowId}";
-                var display = $"{name}@{player.HomeWorld.Value.Name}";
+                var player = g.First();
+                return (Name: player.Name.TextValue, World: player.HomeWorld.RowId, WorldName: player.HomeWorld.Value.Name.ToString());
+            });
+        var visible = players.Values.Select(p => $"{p.Name}@{p.World}").ToHashSet(StringComparer.Ordinal);
+        var changed = false;
+        for (var index = 0; index < staged.Count; index++)
+        {
+            if (index > 0 && index % PairsPerStep == 0) yield return "Associate characters";
+            var pair = staged[index];
+            if (pair.Visible && pair.Address != nint.Zero && players.TryGetValue(pair.Address, out var player)
+                && pair.PlayerName == player.Name)
+            {
+                var identity = $"{player.Name}@{player.World}";
+                var display = $"{player.Name}@{player.WorldName}";
                 pair.CharacterIdentity = identity;
                 pair.CharacterName = display;
                 var hasObservation = configuration.ObservedCharacters.TryGetValue(pair.Key, out var known);
@@ -296,34 +324,53 @@ public sealed partial class SyncCoordinator
             changed |= UpdateDuplicateCache();
             rebuildDuplicateCache = false;
         }
+        if (changed) indexedIdentities = null;
         var now = DateTime.UtcNow;
-        changed |= UpdateIndexActivity(now);
+        changed |= UpdateIndexActivity(staged, now);
         if (now >= nextIndexExpiryCheck)
         {
-            changed |= ExpireStaleIndex(now);
+            changed |= ExpireStaleIndexIn(now, staged);
             nextIndexExpiryCheck = now.AddMinutes(1);
         }
-        if (changed || indexActivityDirty && now >= nextIndexActivitySave)
-        {
-            configuration.SaveBackground();
-            indexActivityDirty = false;
-            nextIndexActivitySave = now.AddMinutes(1);
-        }
+        visibleCharacters = visible;
+        ScheduleIndexSave(changed, now);
+        yield return "Update character index";
     }
 
-    private bool UpdateIndexActivity(DateTime now)
+    // Index structure changes save within a few seconds; last-seen timestamps and online/offline
+    // transitions are batched. Retention is counted in days, so losing a few minutes on a crash is harmless.
+    internal static readonly TimeSpan IndexSaveCoalesce = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan ActivitySaveInterval = TimeSpan.FromMinutes(10);
+
+    private void ScheduleIndexSave(bool indexChanged, DateTime now)
     {
-        var update = CharacterIndexRetention.UpdateActivity(configuration.CharacterIndexActivity,
-            configuration.ObservedCharacters.Values.Select(c => c.Identity).Concat(configuration.DuplicateCharacters.Keys),
-            Pairs.Where(p => p.CharacterIdentity != null).Select(p => (p.CharacterIdentity!, p.Online)), now);
-        indexActivityDirty |= update.ActivityChanged;
-        // Save transitions immediately so going offline does not lose the last online observation.
-        var changed = update.IndexChanged || !update.Online.SetEquals(onlineIndexedCharacters);
-        onlineIndexedCharacters = update.Online;
-        return changed;
+        indexSaveDue |= indexChanged;
+        if (!(indexSaveDue && now >= nextIndexSave || indexActivityDirty && now >= nextIndexActivitySave)) return;
+        configuration.SaveBackground();
+        indexSaveDue = false;
+        indexActivityDirty = false;
+        nextIndexSave = now + IndexSaveCoalesce;
+        nextIndexActivitySave = now + ActivitySaveInterval;
     }
 
-    private bool ExpireStaleIndex(DateTime now)
+    private bool HasUnsavedIndexChanges => indexSaveDue || indexActivityDirty;
+
+    private HashSet<string> IndexedIdentities => indexedIdentities ??= configuration.ObservedCharacters.Values
+        .Select(c => c.Identity).Concat(configuration.DuplicateCharacters.Keys)
+        .Where(i => !string.IsNullOrEmpty(i)).ToHashSet(StringComparer.Ordinal);
+
+    private bool UpdateIndexActivity(IReadOnlyList<PairSnapshot> staged, DateTime now)
+    {
+        var update = CharacterIndexRetention.UpdateActivity(configuration.CharacterIndexActivity, IndexedIdentities,
+            staged.Where(p => p.CharacterIdentity != null).Select(p => (p.CharacterIdentity!, p.Online)), now);
+        indexActivityDirty |= update.ActivityChanged || !update.Online.SetEquals(onlineIndexedCharacters);
+        onlineIndexedCharacters = update.Online;
+        return update.IndexChanged;
+    }
+
+    private bool ExpireStaleIndex(DateTime now) => ExpireStaleIndexIn(now, Pairs);
+
+    private bool ExpireStaleIndexIn(DateTime now, IReadOnlyList<PairSnapshot> current)
     {
         var expired = CharacterIndexRetention.RemoveExpired(configuration.CharacterIndexActivity,
             configuration.ObservedCharacters, configuration.DuplicateCharacters, configuration.StaleIndexRetention, now);
@@ -334,11 +381,13 @@ public sealed partial class SyncCoordinator
         if (configuration.AutomaticManagement)
             foreach (var owned in configuration.OwnedPauses.Values.Where(o => expired.Contains(o.CharacterIdentity)))
                 owned.RestoreRequested = true;
-        foreach (var pair in Pairs.Where(p => p.CharacterIdentity != null && expired.Contains(p.CharacterIdentity)))
+        foreach (var pair in current.Where(p => p.CharacterIdentity != null && expired.Contains(p.CharacterIdentity)))
         {
             pair.CharacterIdentity = null;
             pair.CharacterName = null;
         }
+        indexedIdentities = null;
+        charactersDirty = true;
         return true;
     }
 
@@ -388,8 +437,16 @@ public sealed partial class SyncCoordinator
 
     private void ObserveExternalChanges()
     {
-        foreach (var pair in Pairs)
+        foreach (var _ in ObserveExternalChangesIncrementally()) { }
+    }
+
+    private IEnumerable<string> ObserveExternalChangesIncrementally()
+    {
+        var pairs = Pairs;
+        for (var index = 0; index < pairs.Count; index++)
         {
+            if (index > 0 && index % PairsPerStep == 0) yield return "Observe external permission changes";
+            var pair = pairs[index];
             ReconcileShellPauseReason(pair);
             ReconcileLateMediaChanges(pair);
             ReconcileLatePauses(pair);
@@ -426,9 +483,11 @@ public sealed partial class SyncCoordinator
             configuration.ManualPauses.Remove(pair.Key);
             configuration.AutomaticExceptions.Add(pair.Key);
             errors[pair.Key] = "Changed in the sync plugin; automatic changes are suspended for this pair.";
+            LogAction(pair.Key, "External change", "Suspended automatic changes", pair.PlayerName);
             configuration.Save();
             Plugin.NotifyAttention();
         }
+        yield return "Observe external permission changes";
     }
 
     private bool CanStart(PairSnapshot pair, bool paused)
@@ -505,6 +564,7 @@ public sealed partial class SyncCoordinator
             if (pair.Adapter.LocalHolds && !nativeCycle) localHolds[pair.Key] = pair;
             var task = pair.Adapter.SetPaused(pair, paused, nativeCycle);
             operations[pair.Key] = new(task, paused, DateTime.UtcNow.AddSeconds(20));
+            LogAction(pair.Key, paused ? (nativeCycle ? "Cycle pause" : "Pause") : "Resume", "Requested", pair.PlayerName);
         }
         catch (Exception exception)
         {
@@ -554,6 +614,7 @@ public sealed partial class SyncCoordinator
                 {
                     operations.Remove(key);
                     ClearRetryState(key);
+                    LogAction(key, operation.Paused ? "Pause" : "Resume", "Confirmed", pair.PlayerName);
                     if (operation.Paused)
                     {
                         owned.Confirmed = true;
@@ -642,6 +703,7 @@ public sealed partial class SyncCoordinator
     {
         var cause = ReflectionAccess.Unwrap(exception);
         errors[key] = cause.Message;
+        LogAction(key, "Pause/resume", $"Failed: {cause.Message}");
         if (stopping)
         {
             Plugin.Log.Warning(cause, "[Management] Could not change {Provider} pair state during cleanup.",
@@ -735,6 +797,7 @@ public sealed partial class SyncCoordinator
                     DateTime.UtcNow.AddSeconds(connected ? 30 : 20));
                 connectionErrors.Remove(provider);
                 Plugin.Log.Info("[Connections] {Action} requested for {Provider}.", connected ? "Reconnect" : "Disconnect", provider.DisplayName());
+                LogAction(provider, connected ? "Reconnect" : "Disconnect", "Requested");
             }
             catch (Exception exception) { RecordConnectionError(provider, exception); }
             RefreshSoon();
@@ -911,7 +974,10 @@ public sealed partial class SyncCoordinator
             configuration.DuplicateCharacters.Clear();
             configuration.CharacterIndexActivity.Clear();
             onlineIndexedCharacters.Clear();
+            indexedIdentities = null;
+            sections.Clear();
             indexActivityDirty = false;
+            indexSaveDue = false;
             configuration.ManualPauses.Clear();
             configuration.CharacterPauses.Clear();
             configuration.AutomaticExceptions.Clear();
@@ -961,6 +1027,12 @@ public sealed partial class SyncCoordinator
                 foreach (var owned in configuration.OwnedPauses.Values) owned.RestoreRequested = true;
                 ShutdownStep(configuration.Save, "save restoration intent");
             }
+            else if (HasUnsavedIndexChanges)
+            {
+                // Persist batched last-seen data; DisposeAsync flushes the queue.
+                ShutdownStep(configuration.SaveBackground, "save character activity");
+            }
+            indexSaveDue = indexActivityDirty = false;
             pending = operations.Values.Select(o => o.Task).Concat(connectionOperations.Values.Select(o => o.Task))
                 .Concat(mediaOperations.Values.Select(o => o.Task)).ToArray();
         }
