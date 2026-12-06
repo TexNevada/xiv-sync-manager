@@ -20,6 +20,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     [PluginService] internal static IObjectTable ObjectTable { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
     [PluginService] internal static INotificationManager Notifications { get; private set; } = null!;
+    [PluginService] internal static IChatGui Chat { get; private set; } = null!;
 
     private static DateTime nextAttentionNotification;
     internal static void NotifyAttention()
@@ -81,7 +82,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         });
         CommandManager.AddHandler(CommandAlias, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Alias for /syncmanager. Use /xsm config to open settings.",
+            HelpMessage = "Alias for /syncmanager. Use /xsm config to open settings, /xsm selftest for a read-only capability check.",
         });
         Log.Info("[Lifecycle] Loaded version {Version}; automatic management {Management}; {IndexedCharacters} indexed duplicates.",
             typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "unknown", Configuration.AutomaticManagement,
@@ -124,8 +125,22 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
     private void OnCommand(string command, string args)
     {
-        if (args.Trim().Equals("config", StringComparison.OrdinalIgnoreCase)) ToggleSettingsUi();
+        var argument = args.Trim();
+        if (argument.Equals("config", StringComparison.OrdinalIgnoreCase)) ToggleSettingsUi();
+        else if (argument.Equals("selftest", StringComparison.OrdinalIgnoreCase)) RunSelfTest();
         else ToggleMainUi();
+    }
+
+    private void RunSelfTest()
+    {
+        var checks = Coordinator.RunSelfTest();
+        Chat.Print("[XSM] Self-test (read-only; nothing is paused or changed):");
+        foreach (var check in checks.Where(c => c.Result != SelfTestResult.Pass)) Chat.Print($"[XSM] {SelfTest.Format(check)}");
+        Chat.Print($"[XSM] {checks.Count(c => c.Result == SelfTestResult.Pass)} passed, " +
+            $"{checks.Count(c => c.Result == SelfTestResult.Warn)} warnings, {checks.Count(c => c.Result == SelfTestResult.Fail)} failed, " +
+            $"{checks.Count(c => c.Result == SelfTestResult.Skip)} skipped. Full report: /xsm config → Diagnostics.");
+        foreach (var check in checks) Log.Info("[SelfTest] {Check}", SelfTest.Format(check));
+        mainWindow.ShowSelfTest(checks);
     }
 
     public void ToggleMainUi() => mainWindow.Toggle();

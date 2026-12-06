@@ -54,7 +54,22 @@ public sealed class Configuration : IPluginConfiguration
 
     public void Save() => SaveQueue.SaveNow(new(CreateSnapshot(), Background: false));
 
-    internal void SaveBackground() => SaveQueue.SaveBackground(new(CreateSnapshot(), Background: true));
+    internal void SaveBackground()
+    {
+        // The clone must run on the mutating thread; measure it so its cost is visible in diagnostics.
+        var started = Stopwatch.GetTimestamp();
+        var snapshot = CreateSnapshot();
+        var elapsed = Stopwatch.GetElapsedTime(started);
+        LastSnapshotCost = elapsed;
+        if (cloneDiagnostics.ShouldReport(elapsed))
+            PerformanceDiagnostics.Report("Configuration snapshot clone", elapsed, 0, 0, 0, 0,
+                "Runs on the framework thread before a background save.");
+        SaveQueue.SaveBackground(new(snapshot, Background: true));
+    }
+
+    private readonly PerformanceDiagnostics cloneDiagnostics = new();
+
+    internal static TimeSpan LastSnapshotCost { get; private set; }
 
     internal Task FlushSavesAsync() => saveQueue?.FlushAsync() ?? Task.CompletedTask;
 

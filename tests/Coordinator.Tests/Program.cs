@@ -23,6 +23,7 @@ CycleChecks.Run(Assert);
 ShellOwnershipChecks.Run(Assert);
 UnifiedListChecks.Run(Assert);
 SyncshellChecks.Run(Assert);
+DiagnosticsChecks.Run(Assert);
 foreach (var restoreOnUnload in new[] { false, true })
 {
     TestEnvironment.Reset();

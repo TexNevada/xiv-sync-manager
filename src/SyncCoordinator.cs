@@ -76,6 +76,7 @@ public sealed partial class SyncCoordinator
         // Keep captured LINQ variables in the rebuild method so the cached getter does
         // not allocate a closure on every draw, even when it returns early.
         var byCharacter = Pairs.ToLookup(p => p.CharacterIdentity ?? AccountIdentity(p), StringComparer.Ordinal);
+        var now = DateTime.UtcNow;
         characters = configuration.DuplicateCharacters.Keys.Concat(byCharacter.Select(g => g.Key))
             .Distinct(StringComparer.Ordinal).Select(identity =>
         {
@@ -83,16 +84,24 @@ public sealed partial class SyncCoordinator
             var cached = configuration.DuplicateCharacters.GetValueOrDefault(identity);
             var display = identified.Select(p => p.CharacterName).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n))
                 ?? cached?.DisplayName ?? identified[0].Label;
-            return new DuplicateCharacter(identity, display,
+            // Sections are debounced so a brief visibility or connection flap does not move rows.
+            // A character no sync reports any more has nothing to flap, so it moves at once.
+            var (online, nearby) = sections.Stabilize(identity,
                 visibleCharacters.Contains(identity) || identified.Any(p => p.Online || p.Visible),
+                visibleCharacters.Contains(identity) || identified.Any(p => p.Visible), now, identified.Length == 0);
+            return new DuplicateCharacter(identity, display, online,
                 (cached?.Routes.Values.AsEnumerable() ?? []).Concat(identified.Select(p => p.Provider)).Distinct()
                     .OrderBy(p => configuration.Priority.IndexOf(p)).ToArray(), identified)
             {
-                Nearby = visibleCharacters.Contains(identity) || identified.Any(p => p.Visible),
+                Nearby = nearby,
             };
         }).OrderBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase).ToArray();
+        sections.EndPass();
         charactersDirty = false;
     }
+
+    internal static readonly TimeSpan SectionHold = TimeSpan.FromSeconds(3);
+    private readonly SectionStabilizer sections = new(SectionHold);
 
     public SyncCoordinator(Configuration configuration)
     {
@@ -148,6 +157,7 @@ public sealed partial class SyncCoordinator
                     var stepStarted = Stopwatch.GetTimestamp();
                     var more = refresh.MoveNext();
                     var stepElapsed = Stopwatch.GetElapsedTime(stepStarted);
+                    if (StepTimingEnabled) RecordStepTiming(more ? refresh.Current : "Finish refresh", stepElapsed);
                     if (stepElapsed > longestStep)
                     {
                         longestStep = stepElapsed;
@@ -473,6 +483,7 @@ public sealed partial class SyncCoordinator
             configuration.ManualPauses.Remove(pair.Key);
             configuration.AutomaticExceptions.Add(pair.Key);
             errors[pair.Key] = "Changed in the sync plugin; automatic changes are suspended for this pair.";
+            LogAction(pair.Key, "External change", "Suspended automatic changes", pair.PlayerName);
             configuration.Save();
             Plugin.NotifyAttention();
         }
@@ -553,6 +564,7 @@ public sealed partial class SyncCoordinator
             if (pair.Adapter.LocalHolds && !nativeCycle) localHolds[pair.Key] = pair;
             var task = pair.Adapter.SetPaused(pair, paused, nativeCycle);
             operations[pair.Key] = new(task, paused, DateTime.UtcNow.AddSeconds(20));
+            LogAction(pair.Key, paused ? (nativeCycle ? "Cycle pause" : "Pause") : "Resume", "Requested", pair.PlayerName);
         }
         catch (Exception exception)
         {
@@ -602,6 +614,7 @@ public sealed partial class SyncCoordinator
                 {
                     operations.Remove(key);
                     ClearRetryState(key);
+                    LogAction(key, operation.Paused ? "Pause" : "Resume", "Confirmed", pair.PlayerName);
                     if (operation.Paused)
                     {
                         owned.Confirmed = true;
@@ -690,6 +703,7 @@ public sealed partial class SyncCoordinator
     {
         var cause = ReflectionAccess.Unwrap(exception);
         errors[key] = cause.Message;
+        LogAction(key, "Pause/resume", $"Failed: {cause.Message}");
         if (stopping)
         {
             Plugin.Log.Warning(cause, "[Management] Could not change {Provider} pair state during cleanup.",
@@ -783,6 +797,7 @@ public sealed partial class SyncCoordinator
                     DateTime.UtcNow.AddSeconds(connected ? 30 : 20));
                 connectionErrors.Remove(provider);
                 Plugin.Log.Info("[Connections] {Action} requested for {Provider}.", connected ? "Reconnect" : "Disconnect", provider.DisplayName());
+                LogAction(provider, connected ? "Reconnect" : "Disconnect", "Requested");
             }
             catch (Exception exception) { RecordConnectionError(provider, exception); }
             RefreshSoon();
@@ -960,6 +975,7 @@ public sealed partial class SyncCoordinator
             configuration.CharacterIndexActivity.Clear();
             onlineIndexedCharacters.Clear();
             indexedIdentities = null;
+            sections.Clear();
             indexActivityDirty = false;
             indexSaveDue = false;
             configuration.ManualPauses.Clear();

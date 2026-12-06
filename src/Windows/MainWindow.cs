@@ -461,18 +461,9 @@ public sealed partial class MainWindow : Window, IDisposable
     private void DrawCharacter(DuplicateCharacter character)
     {
         var coordinator = plugin.Coordinator;
-        var audioLines = 0;
-        var needsRetry = false;
-        foreach (var pair in character.Pairs)
-        {
-            if (pair.Audio.Recent) audioLines++;
-            needsRetry |= coordinator.ErrorFor(pair) != null || plugin.Configuration.AutomaticExceptions.Contains(pair.Key);
-        }
-        var contentHeight = MathF.Max(ImGui.GetFrameHeight(),
-            ImGui.GetTextLineHeight() + audioLines * ImGui.GetTextLineHeightWithSpacing());
-        if (needsRetry) contentHeight = MathF.Max(contentHeight, ImGui.GetFrameHeightWithSpacing() + ImGui.GetTextLineHeight());
-        // Audio and Retry create variable-height rows. Reserve each row's actual minimum
-        // height, but submit its controls only when it intersects the child window's clip.
+        // Every row is exactly one frame tall. Audio and Retry are drawn inline so rows never grow
+        // or shrink while audio expires or a retry resolves, which would push rows below them down.
+        var contentHeight = ImGui.GetFrameHeight();
         ImGui.TableNextRow(ImGuiTableRowFlags.None, contentHeight + 2 * ImGui.GetStyle().CellPadding.Y);
         ImGui.TableNextColumn();
         using var id = ImRaii.PushId(character.Identity);
@@ -480,10 +471,15 @@ public sealed partial class MainWindow : Window, IDisposable
         ImGui.AlignTextToFramePadding();
         ImGui.TextUnformatted(character.DisplayName);
         Tooltip($"Known on: {string.Join(", ", character.Providers.Select(p => p.DisplayName()))}");
-        foreach (var pair in character.Pairs.Where(p => p.Audio.Recent))
+        var audio = character.Pairs.Where(p => p.Audio.Recent).ToArray();
+        if (audio.Length > 0)
         {
-            ImGui.TextDisabled(AudioLabel(pair));
-            Tooltip(pair.Audio.Description);
+            ImGui.SameLine();
+            var playing = audio.Any(p => p.Audio.Playing);
+            using (ImRaii.PushFont(UiBuilder.IconFont))
+                ImGui.TextColored(playing ? Palette.GoodText : ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled],
+                    FontAwesomeIcon.VolumeUp.ToIconString());
+            Tooltip(string.Join("\n", audio.Select(p => $"{AudioLabel(p)}\n{p.Audio.Description}")));
         }
 
         ImGui.TableNextColumn();
@@ -520,7 +516,9 @@ public sealed partial class MainWindow : Window, IDisposable
         var externalChanges = character.Pairs.Any(p => plugin.Configuration.AutomaticExceptions.Contains(p.Key));
         if (errors.Length > 0)
         {
-            var errorText = string.Join("\n", errors.Select(entry => $"{entry.Pair.Provider.DisplayName()}: {entry.Error}"));
+            var errorText = string.Join("\n", errors.Select(entry =>
+                $"{entry.Pair.Provider.DisplayName()}: {entry.Error}" +
+                (coordinator.RetryStatusFor(entry.Pair) is { } status ? $" ({status})" : "")));
             WarningIcon(errorText);
             ImGui.SameLine();
             ImGui.TextColored(Palette.BadText, "Error");
@@ -530,8 +528,11 @@ public sealed partial class MainWindow : Window, IDisposable
         {
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(externalChanges ? "Changed in plugin" : StateFor(character, paused));
+            var retry = character.Pairs.Select(coordinator.RetryStatusFor).FirstOrDefault(s => s != null);
             if (externalChanges)
                 Tooltip("A pair was changed in its own sync plugin, so the manager leaves it alone. Retry hands it back; pauses made in the plugin are kept.");
+            else if (retry != null)
+                Tooltip(retry);
             else if (!character.Online)
                 Tooltip("No sync reports this character online. Pause and Resume choices are saved for later.");
             else if (coordinator.IsKeepingFallback(character.Identity))
@@ -539,9 +540,10 @@ public sealed partial class MainWindow : Window, IDisposable
         }
         if (errors.Length > 0 || externalChanges)
         {
-            if (ImGui.SmallButton("Retry"))
+            ImGui.SameLine();
+            if (ImGuiComponents.IconButton("retry", FontAwesomeIcon.Redo))
                 foreach (var pair in character.Pairs) coordinator.UseAutomaticRules(pair);
-            Tooltip("Try the saved choice again and re-enable automatic rules. Pauses made in the plugin are kept.");
+            Tooltip("Retry: try the saved choice again and re-enable automatic rules. Pauses made in the plugin are kept.");
         }
 
         ImGui.TableNextColumn();

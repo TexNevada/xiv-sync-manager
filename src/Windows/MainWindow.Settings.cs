@@ -96,6 +96,11 @@ public sealed partial class MainWindow
         ImGui.Separator();
         ImGui.Spacing();
 
+        DrawDiagnostics();
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
         SettingsHeading("Reset");
         ImGui.TextWrapped("Clear cache removes indexed characters and saved pause choices, and releases the manager's pauses. Disconnected syncs are released when they reconnect. Sync priority and preferred syncs are kept.");
         if (FilledButton("Clear cache…", Palette.BadFill))
