@@ -76,6 +76,14 @@ public sealed partial class MainWindow
             plugin.Coordinator.SetKeepFallbackUntilReentry(keepFallback);
         ImGui.TextWrapped("When a sync reconnects, keep the working fallback until the character leaves Nearby and returns. Off switches back to the preferred sync as soon as it is available.");
         ImGui.Spacing();
+        var restorePauses = plugin.Configuration.RestorePausesOnUnload;
+        if (BoldCheckbox("Release manager pauses when XIV Sync Manager unloads", ref restorePauses))
+        {
+            plugin.Configuration.RestorePausesOnUnload = restorePauses;
+            plugin.Configuration.Save();
+        }
+        ImGui.TextWrapped("Off by default. Disabling or updating XIV Sync Manager leaves sync pauses in place. Each sync plugin can still change its own state.");
+        ImGui.Spacing();
         ImGui.TextUnformatted("Delete stale indexed characters after");
         var retention = Array.IndexOf(RetentionOptions, plugin.Configuration.StaleIndexRetention);
         if (retention < 0) retention = Array.IndexOf(RetentionOptions, IndexRetention.Days30);

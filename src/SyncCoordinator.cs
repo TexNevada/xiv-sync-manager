@@ -94,11 +94,11 @@ public sealed partial class SyncCoordinator
     public SyncCoordinator(Configuration configuration)
     {
         this.configuration = configuration;
-        // An interrupted restoration must finish even when automatic management is enabled again.
+        // Keep owned pauses across reloads. Explicit restorations and temporary cycles still finish.
         foreach (var (key, owned) in configuration.OwnedPauses)
         {
             RememberUnconfirmedPause(key, owned);
-            owned.RestoreRequested = true;
+            if (owned.NativeCycle) owned.RestoreRequested = true;
         }
         configuration.Save();
     }
@@ -399,7 +399,8 @@ public sealed partial class SyncCoordinator
             if (owned.MediaChange != null) continue;
             if (owned.LocalHold)
             {
-                if (!owned.RestoreRequested && pair.ManagerFullyHeld && retryFailures.ContainsKey(pair.Key))
+                if (!owned.RestoreRequested && pair.ManagerFullyHeld
+                    && (!owned.Confirmed || retryFailures.ContainsKey(pair.Key)))
                 {
                     owned.Confirmed = true;
                     configuration.Save();
@@ -946,6 +947,7 @@ public sealed partial class SyncCoordinator
     internal async Task StopAsync()
     {
         Task[] pending;
+        bool restorePauses;
         lock (SyncRoot)
         {
             stopping = true;
@@ -953,13 +955,18 @@ public sealed partial class SyncCoordinator
             refresh?.Dispose();
             refresh = null;
             queuedMedia.Clear();
-            foreach (var owned in configuration.OwnedPauses.Values) owned.RestoreRequested = true;
-            ShutdownStep(configuration.Save, "save restoration intent");
+            restorePauses = configuration.RestorePausesOnUnload;
+            if (restorePauses)
+            {
+                foreach (var owned in configuration.OwnedPauses.Values) owned.RestoreRequested = true;
+                ShutdownStep(configuration.Save, "save restoration intent");
+            }
             pending = operations.Values.Select(o => o.Task).Concat(connectionOperations.Values.Select(o => o.Task))
                 .Concat(mediaOperations.Values.Select(o => o.Task)).ToArray();
         }
         try { await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
         catch (Exception exception) { Plugin.Log.Warning(exception, "[Lifecycle] Some sync requests are unfinished; pause restoration records have been retained."); }
+        if (!restorePauses) return;
 
         await Plugin.Framework.RunOnFrameworkThread(() =>
         {

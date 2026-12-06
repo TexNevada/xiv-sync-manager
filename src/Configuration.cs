@@ -20,6 +20,7 @@ public sealed class Configuration : IPluginConfiguration
     public int Version { get; set; } = 3;
     public SyncTheme Theme { get; set; } = SyncTheme.RoseQuartz;
     public bool AutomaticManagement { get; set; }
+    public bool RestorePausesOnUnload { get; set; }
     public bool KeepFallbackUntilReentry { get; set; } = true;
     public bool ShowIntegrationInfo { get; set; } = true;
     public const bool DefaultHideReadyIntegrationInfo = true;

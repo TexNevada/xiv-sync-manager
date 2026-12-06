@@ -29,27 +29,6 @@ public sealed partial class MainWindow
             : "Pause this provider route. The manager saves its restoration record before dispatch.");
     }
 
-    private void DrawPairPauseLetter(PairSnapshot pair)
-    {
-        var coordinator = plugin.Coordinator;
-        var resume = coordinator.IsManual(pair) || coordinator.IsOwned(pair);
-        var external = pair.ExternalHold || pair.OtherPaused || pair.OwnPaused && !coordinator.IsOwned(pair);
-        var characterPaused = pair.CharacterIdentity != null && plugin.Configuration.CharacterPauses.Contains(pair.CharacterIdentity);
-        var name = pair.Provider.DisplayName();
-        using var id = ImRaii.PushId(pair.Key);
-        using (ImRaii.Disabled(coordinator.IsPending(pair) || external && !resume || characterPaused))
-            if (FilledIconTextButton(resume ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause, UiPalette.ProviderLetter(pair.Provider),
-                    resume ? Palette.WarnFill : Palette.NeutralFill))
-                coordinator.SetManualPause(pair, !resume);
-        Tooltip(characterPaused ? $"{name}: the whole character is paused. Resume the character first."
-            : external && !resume ? $"{name}: paused by native permissions or another player. Resume it in {name}."
-            : resume ? $"Resume {name} for this character."
-            : $"Pause {name} only for this character. Other syncs keep running.");
-    }
-
-    private float PauseLetterWidth => ImGui.GetFontSize() + ImGui.GetStyle().ItemInnerSpacing.X
-        + 2 * ImGui.GetStyle().FramePadding.X + ImGui.CalcTextSize("W").X;
-
     private void DrawPairProfile(PairSnapshot pair, float width = 0)
     {
         using (ImRaii.Disabled(!pair.Profile.CanOpen))
@@ -76,20 +55,22 @@ public sealed partial class MainWindow
         }
     }
 
-    private void DrawPairRecovery(PairSnapshot pair)
+    private void DrawPairRecovery(PairSnapshot? pair)
     {
         var coordinator = plugin.Coordinator;
-        using var id = ImRaii.PushId("recovery:" + pair.Key);
-        var reloadReason = coordinator.ReloadUnavailableReason(pair);
+        const string noRoute = "No active sync route for this character.";
+        using var id = ImRaii.PushId("recovery:" + pair?.Key);
+        var provider = pair == null ? string.Empty : $"{pair.Provider.DisplayName()}: ";
+        var reloadReason = pair == null ? noRoute : coordinator.ReloadUnavailableReason(pair);
         using (ImRaii.Disabled(reloadReason != null))
-            if (ImGuiComponents.IconButton("reload", FontAwesomeIcon.Sync)) coordinator.ReloadLastData(pair);
-        Tooltip(reloadReason ?? "Reload last data using this plugin's native action. This reapplies its last received appearance; it does not fetch new data.");
+            if (ImGuiComponents.IconButton("reload", FontAwesomeIcon.Sync) && pair != null) coordinator.ReloadLastData(pair);
+        Tooltip(provider + (reloadReason ?? "Reload last data using this plugin's native action. This reapplies its last received appearance; it does not fetch new data."));
         ImGui.SameLine();
-        var cycleReason = coordinator.CycleUnavailableReason(pair);
+        var cycleReason = pair == null ? noRoute : coordinator.CycleUnavailableReason(pair);
         using (ImRaii.Disabled(cycleReason != null))
-            if (ImGuiComponents.IconButton("cycle", FontAwesomeIcon.ExchangeAlt)) coordinator.CyclePauseState(pair);
-        Tooltip(cycleReason ?? "Cycle pause state using the native action: temporarily pause, then resume this route. Existing pauses are protected.");
-        if (coordinator.ActionErrorFor(pair) is { } error)
+            if (ImGuiComponents.IconButton("cycle", FontAwesomeIcon.ExchangeAlt) && pair != null) coordinator.CyclePauseState(pair);
+        Tooltip(provider + (cycleReason ?? "Cycle pause state using the native action: temporarily pause, then resume this route. Existing pauses are protected."));
+        if (pair != null && coordinator.ActionErrorFor(pair) is { } error)
         {
             ImGui.SameLine();
             WarningIcon(error);

@@ -162,7 +162,7 @@ internal static class RecoveryChecks
 
         Environment.Reset();
         var finalAttempt = new Environment(SyncProvider.PlayerSync);
-        var finalState = new Configuration();
+        var finalState = new Configuration { RestorePausesOnUnload = true };
         var finalManager = new SyncCoordinator(finalState);
         Invoke(finalManager, "StartPause", finalAttempt.Snapshot());
         SetPairs(finalManager, finalAttempt.Snapshot());
@@ -178,7 +178,7 @@ internal static class RecoveryChecks
             Environment.Reset();
             var snow = new Environment(SyncProvider.Snowcloak);
             var backup = new Environment(SyncProvider.PlayerSync);
-            var cleanupState = new Configuration();
+            var cleanupState = new Configuration { RestorePausesOnUnload = true };
             var cleanup = new SyncCoordinator(cleanupState);
             Invoke(cleanup, "StartPause", snow.Snapshot());
             Invoke(cleanup, "StartPause", backup.Snapshot());
