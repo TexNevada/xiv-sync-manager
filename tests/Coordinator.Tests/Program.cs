@@ -23,11 +23,58 @@ CycleChecks.Run(Assert);
 ShellOwnershipChecks.Run(Assert);
 UnifiedListChecks.Run(Assert);
 SyncshellChecks.Run(Assert);
+foreach (var restoreOnUnload in new[] { false, true })
+{
+    TestEnvironment.Reset();
+    var server = new TestEnvironment(SyncProvider.PlayerSync);
+    var local = new TestEnvironment(SyncProvider.Snowcloak);
+    var settings = new Configuration();
+    // Missing in older configurations; leave the default untouched in the preservation case.
+    if (restoreOnUnload) settings.RestorePausesOnUnload = true;
+    var coordinator = new SyncCoordinator(settings);
+    var serverPair = server.Snapshot();
+    var localPair = local.Snapshot();
+    SetPairs(coordinator, serverPair, localPair);
+    Invoke(coordinator, "StartPause", serverPair);
+    Invoke(coordinator, "StartPause", localPair);
+    SetPairs(coordinator, server.Snapshot(), local.Snapshot());
+    Invoke(coordinator, "FinishOperations");
+    Configuration? saved = null;
+    Plugin.PluginInterface.Write = value => saved = value;
+    await coordinator.StopAsync();
+    Assert(server.Api.Requests == (restoreOnUnload ? 2 : 1)
+        && server.Pair.UserPair.OwnPermissions.IsPaused() != restoreOnUnload,
+        "Unloading restores a manager-owned native pause only when opted in");
+    Assert(local.Snapshot().ManagerHeld != restoreOnUnload,
+        "Unloading releases the manager's Snowcloak hold only when opted in");
+    var stored = saved ?? settings.CreateSnapshot();
+    _ = new SyncCoordinator(stored);
+    Assert(stored.OwnedPauses[serverPair.Key].RestoreRequested == restoreOnUnload
+        && stored.OwnedPauses[localPair.Key].RestoreRequested == restoreOnUnload,
+        "Reload preserves owned pauses or resumes previously opted-in cleanup");
+}
+
 TestEnvironment.Reset();
 var native = new TestEnvironment(SyncProvider.PlayerSync);
 var config = new Configuration();
 var manager = new SyncCoordinator(config);
 var pair = native.Snapshot();
+var recoveryEnvironment = new TestEnvironment(SyncProvider.Snowcloak);
+var recoveryBackup = recoveryEnvironment.Snapshot();
+var recoveryCharacter = new DuplicateCharacter("Example@1", "Example", true,
+    [SyncProvider.PlayerSync, SyncProvider.Snowcloak], [pair, recoveryBackup]);
+Assert(ReferenceEquals(manager.RecoveryPairFor(recoveryCharacter), pair),
+    "Multi-sync recovery follows the highest-priority usable route");
+config.PreferredProviders[recoveryCharacter.Identity] = SyncProvider.Snowcloak;
+Assert(ReferenceEquals(manager.RecoveryPairFor(recoveryCharacter), recoveryBackup),
+    "Multi-sync recovery follows the preferred usable route");
+var snowcloakRecoveryPair = (Snowcloak.PlayerData.Pairs.Pair)recoveryEnvironment.Pair;
+snowcloakRecoveryPair.HoldDownloads(ReflectionSyncAdapter.HoldSource, 1);
+snowcloakRecoveryPair.HoldApplication(ReflectionSyncAdapter.HoldSource, 1);
+var heldBackup = recoveryEnvironment.Snapshot();
+Assert(ReferenceEquals(manager.RecoveryPairFor(recoveryCharacter with { Pairs = [pair, heldBackup] }), pair),
+    "Multi-sync recovery uses the active fallback instead of a paused preferred route");
+config.PreferredProviders.Clear();
 var writes = 0;
 Plugin.PluginInterface.Write = _ => { writes++; throw new IOException("Simulated storage failure"); };
 for (var attempt = 0; attempt < 2; attempt++)
@@ -75,6 +122,15 @@ snowConfig.OwnedPauses[backupPair.Key].OriginalPermissions = "0";
 var visible = new HashSet<string> { "Example@1" };
 var first = snowPolicy.GetAutomaticPauses([snowPair, backupPair], snowConfig, [snow.Adapter.Status, backup.Adapter.Status], visible);
 Assert(first.Contains(backupPair.Key), "Initially the active higher-priority Snowcloak keeps its backup paused");
+snowConfig.OwnedPauses[snowPair.Key] = snow.Adapter.PrepareNativeCycle(snowPair);
+snow.Pair.UserPair.OwnPermissions = Permissions.Paused;
+var cyclingSnow = snow.Snapshot();
+var duringCycle = snowPolicy.GetAutomaticPauses([cyclingSnow, backupPair], snowConfig,
+    [snow.Adapter.Status, backup.Adapter.Status], visible);
+Assert(duringCycle.Contains(backupPair.Key) && !duringCycle.Contains(snowPair.Key),
+    "Cycling the active Snowcloak route keeps the existing backup paused");
+snow.Pair.UserPair.OwnPermissions = Permissions.None;
+snowConfig.OwnedPauses.Remove(snowPair.Key);
 var shell = new ShellGroupInfo(new("shell")) { GroupUserPermissions = Permissions.Paused };
 snow.Groups.Add(shell.GID, shell);
 var shellTab = new Syncshells(() => Plugin.PluginInterface.InstalledPlugins);

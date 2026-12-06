@@ -90,7 +90,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
     public async ValueTask DisposeAsync()
     {
-        Log.Info("[Lifecycle] Unloading; requesting restoration of manager pauses.");
+        Log.Info(Configuration.RestorePausesOnUnload
+            ? "[Lifecycle] Unloading; requesting restoration of manager pauses."
+            : "[Lifecycle] Unloading; leaving provider pauses in place.");
         await Framework.RunOnFrameworkThread(() =>
         {
             Framework.Update -= Coordinator.Update;

@@ -40,7 +40,7 @@
 - Adds **Sync List**, **Syncshells**, and **Statistics** tabs below the theme selector.
 - **Syncshells:** one joined-shell list with provider filters and native pause, media, and profile controls where supported. See [provider support and limitations](SYNCSHELLS.md).
 - Keeps search and Nearby / Online / Offline user lists in **Sync List**; search includes aliases and native UIDs.
-- Expands character rows into provider routes, with per-route pause, media, profile, reload-last-data and cycle-pause controls. Expanded syncshell rosters provide the same controls, keyed by native provider/UID/object identity.
+- Gives each Sync List character Reload last data and Cycle pause controls for its active route; Preferred sync controls automatic route selection. Expanded syncshell rosters keep their per-member controls.
 - Confirms shell-wide pause before sending it. PlayerSync includes its native non-sticky-member reason changes while retaining durable alternatives for manager-owned restoration records.
 - Coordinates cycle pause through confirmed native permission requests rather than untrackable fire-and-forget cycle helpers. Saves restoration before pausing, waits for confirmation, then resumes; reload restores an interrupted cycle instead of replaying it.
 - Shows visible paired players' estimated VRAM for Lightless Sync, Snowcloak, and PlayerSync in **Statistics**, including all visible pairs.
@@ -78,7 +78,7 @@
 - Retries failed pause/restoration requests at 30-second intervals for three retries, then every five minutes. Running requests are never duplicated. Deliberate native changes remain preserved and can be explicitly returned to management with Retry; failures no longer stop at a **Needs attention** state.
 - Saves pause-restoration records and retries unfinished restoration after reconnection or reload.
 - Turning management Off keeps existing pauses in place and stops automatic pause/resume decisions. Resume releases a character's retained manager pauses; turning management On reapplies the saved rules.
-- Attempts to restore manager pauses when the plugin unloads.
+- Keeps provider pauses in place when the plugin unloads by default. The **Release manager pauses when XIV Sync Manager unloads** setting opts into cleanup.
 - **Settings gear:** opens settings beside the main window's title-bar controls.
 - **Stale index expiry:** None, 7/30/60/90/180 days, or one calendar year; defaults to 30 days for settings without a saved choice. Persists last-seen Online across reloads, independent of Nearby; removes expired character associations while retaining pause-restoration records and saved preferences. Existing entries begin tracking on upgrade.
 - **Clear cache:** removes indexed characters, observations, saved manual pauses, and cached error/retry state.
@@ -91,7 +91,7 @@
 - Spreads refresh work across framework frames with a cooperative 2 ms budget and caches reflection lookups to reduce refresh hitches.
 - Saves routine index updates in the background while keeping restoration saves synchronous and ordered.
 - Requires successful restoration-record saves before pause retries and retains recovery information for delayed pause and media responses.
-- Releases the manager's own Snowcloak holds during shutdown even if configuration saves fail, while retaining recovery records.
+- When shutdown cleanup is enabled, releases only the manager's own Snowcloak holds even if configuration saves fail, while retaining recovery records.
 - Groups existing backup pauses by character to avoid repeated full-list selection scans.
 - Reuses the grouped character view between frames and skips controls in rows outside the visible window.
 - Uses standard Dalamud logging for lifecycle, connection changes, actions, and errors, with rate-limited slow-step diagnostics.

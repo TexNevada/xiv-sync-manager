@@ -9,6 +9,29 @@ public sealed partial class SyncCoordinator
     private readonly Dictionary<string, string> actionErrors = new(StringComparer.Ordinal);
     public string? ActionErrorFor(PairSnapshot pair) => actionErrors.GetValueOrDefault(pair.Key);
 
+    internal PairSnapshot? RecoveryPairFor(DuplicateCharacter character)
+    {
+        if (character.Pairs.Count == 0) return null;
+        if (character.Pairs.Count == 1) return character.Pairs[0];
+        var selected = configuration.AutomaticManagement ? duplicatePolicy.SelectedProvider(character.Identity) : null;
+        var hasPreference = configuration.PreferredProviders.TryGetValue(character.Identity, out var preferred);
+        PairSnapshot? best = null;
+        var bestRank = int.MaxValue;
+        foreach (var pair in character.Pairs)
+        {
+            // Keep the controls on the same route while its cycle temporarily pauses it.
+            if (cycles.TryGetValue(pair.Key, out var cycle) && ReferenceEquals(pair.Pair, cycle.Pair)) return pair;
+            if (pair.ZoneSyncOnly || !pair.Online || pair.OwnPaused || pair.OtherPaused || pair.ManagerHeld || pair.ExternalHold
+                || IsManual(pair) || IsAutomatic(pair) || configuration.AutomaticExceptions.Contains(pair.Key)) continue;
+            var rank = pair.Provider == selected ? -2 : hasPreference && pair.Provider == preferred ? -1
+                : configuration.Priority.IndexOf(pair.Provider);
+            if (best != null && (rank > bestRank || rank == bestRank && string.CompareOrdinal(pair.Key, best.Key) >= 0)) continue;
+            best = pair;
+            bestRank = rank;
+        }
+        return best;
+    }
+
     public string? ReloadUnavailableReason(PairSnapshot pair) =>
         !Pairs.Contains(pair) || stopping ? "This pair is no longer current."
         : IsPending(pair) || connectionOperations.ContainsKey(pair.Provider) ? "Wait for pending changes."

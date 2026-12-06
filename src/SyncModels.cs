@@ -136,6 +136,8 @@ internal sealed class DuplicatePolicy
 
     internal bool IsWaitingForReconnect(string identity) => waitingForReconnect.Contains(identity);
     internal bool IsKeepingFallback(string identity) => pinnedFallbacks.Contains(identity);
+    internal SyncProvider? SelectedProvider(string identity) =>
+        selectedProviders.TryGetValue(identity, out var provider) ? provider : null;
 
     internal void ForgetSelection(string identity)
     {
@@ -204,6 +206,15 @@ internal sealed class DuplicatePolicy
             if (configuration.CharacterPauses.Contains(identity))
             {
                 ForgetSelection(identity);
+                continue;
+            }
+
+            // A user-requested cycle is temporary, not a reason to activate a backup.
+            if (group.Any(p => p.Adapter.Connected && configuration.OwnedPauses.GetValueOrDefault(p.Key)?.NativeCycle == true))
+            {
+                foreach (var pair in group)
+                    if (configuration.OwnedPauses.GetValueOrDefault(pair.Key) is { NativeCycle: false, RestoreRequested: false })
+                        desired.Add(pair.Key);
                 continue;
             }
 
