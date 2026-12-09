@@ -14,8 +14,6 @@ namespace XivSyncManager.Windows;
 public sealed partial class MainWindow
 {
     private readonly Syncshells syncshells;
-    private SyncshellRow? shellPauseConfirmation;
-    private bool openShellPauseConfirmation;
     private readonly HashSet<SyncshellKey> expandedShells = [];
     private readonly Stopwatch shellClock = Stopwatch.StartNew();
     private TimeSpan nextShellRefresh;
@@ -245,11 +243,7 @@ public sealed partial class MainWindow
                     : ImGui.Button($"{label}###action", size);
             if (clicked)
             {
-                if (pause && setting.Value == false)
-                {
-                    shellPauseConfirmation = row;
-                    openShellPauseConfirmation = true;
-                }
+                if (pause && setting.Value == false) ConfirmShellPause(row);
                 else syncshells.Act(row, control, now);
             }
         }
@@ -264,35 +258,13 @@ public sealed partial class MainWindow
         Tooltip(pause ? $"{(setting.Value switch { true => "Paused", false => "Not paused", null => "Pause state unknown" })}\n{tip}" : tip);
     }
 
-    private void DrawShellPauseConfirmation()
+    private void ConfirmShellPause(SyncshellRow row)
     {
-        const string popup = "Pause this syncshell?##shellPauseConfirmation";
-        if (openShellPauseConfirmation) { ImGui.OpenPopup(popup); openShellPauseConfirmation = false; }
-        var open = true;
-        if (!ImGui.BeginPopupModal(popup, ref open, ImGuiWindowFlags.AlwaysAutoResize))
-        {
-            if (!open) shellPauseConfirmation = null;
-            return;
-        }
-        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 420 * ImGuiHelpers.GlobalScale);
-        if (shellPauseConfirmation is { } row)
-        {
-            ImGui.TextUnformatted(ShellSingleLine(row.Name));
-            ImGui.TextDisabled($"{ShellServiceName(row.Key.Provider)} · {row.Key.Gid}");
-            ImGui.TextWrapped("Pause your sync with members of this shell, including members who are offline or not nearby? This changes your native shell setting, not other members' settings. Provider rules and individual overrides still apply.");
-            if (row.Key.Provider == SyncProvider.PlayerSync)
-                ImGui.TextWrapped("PlayerSync also replaces saved pause reasons for non-sticky members with its shell-pause reason. The manager preserves its own restoration tracking. Resuming the shell does not erase individual pauses.");
-            if (ImGui.Button("Pause shell"))
-            {
-                syncshells.Act(row, SyncshellControl.Pause, shellClock.Elapsed);
-                shellPauseConfirmation = null;
-                ImGui.CloseCurrentPopup();
-            }
-            ImGui.SameLine();
-        }
-        if (ImGui.Button("Cancel")) { shellPauseConfirmation = null; ImGui.CloseCurrentPopup(); }
-        ImGui.PopTextWrapPos();
-        ImGui.EndPopup();
+        var body = "Pause your sync with members of this shell, including members who are offline or not nearby? This changes your native shell setting, not other members' settings. Provider rules and individual overrides still apply.";
+        if (row.Key.Provider == SyncProvider.PlayerSync)
+            body += "\n\nPlayerSync also replaces saved pause reasons for non-sticky members with its shell-pause reason. The manager preserves its own restoration tracking. Resuming the shell does not erase individual pauses.";
+        RequestConfirmation(ShellSingleLine(row.Name), $"{ShellServiceName(row.Key.Provider)} · {row.Key.Gid}", body, "Pause shell",
+            () => syncshells.Act(row, SyncshellControl.Pause, shellClock.Elapsed));
     }
 
     private static string ShellServiceName(SyncProvider provider) => provider == SyncProvider.Lightless ? "Lightless" : provider.DisplayName();

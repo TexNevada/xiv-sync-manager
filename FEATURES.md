@@ -1,101 +1,74 @@
 # Features
 
-- Supports Lightless Sync, Snowcloak, and PlayerSync.
-- Detects duplicate syncs using verified character name and home-world identity.
-- Shows all current paired accounts from connected providers; combines routes only when character identity is verified. Unidentified users keep their native alias/UID and account-scoped controls.
-- Remembers indexed duplicates when they go offline or a sync disconnects.
-- **Nearby:** shows paired users currently in view.
-- **Online:** shows other paired users reported online by their syncs.
-- **Offline:** shows offline provider accounts and remembered indexed duplicates; starts closed.
-- Saves each section's open/closed state across logouts and plugin reloads.
-- Searches characters by name or world.
-- Adds experimental **Profiles** buttons for known syncs in each duplicate row: **L** Lightless, **S** Snowcloak, **P** PlayerSync.
-- Shows green profile buttons for reported or cached profiles and gray icons for unknown, explicitly absent, or unavailable profiles; hover explains each state.
-- Shows an orange paused-profile icon when either side of a PlayerSync pair is paused; explains why the profile cannot open.
-- Shows a last-known paused account's profile state without using an unverified character association for actions.
-- Reads PlayerSync's nullable profile-presence flags, Lightless's existing cache with its visibility filter, and Snowcloak's already-cached public/full profiles or public summaries.
-- Preserves **Not checked** for an empty cache and explains that cached profiles may be empty or stale.
-- Opens each sync's own profile viewer on click, allowing the original plugin to load the profile and images.
-- Automatic profile checks use existing data without starting profile downloads or changing pause and priority choices.
-- Disables profile opening without a supported viewer or identified live pair; Snowcloak also requires the current character identifier.
-- Shows profile-opening errors separately from sync-management errors and checks the loaded plugin, connection, and pair before opening.
-- **Sync management button:** green for On, red for Off, with a sync icon; starts Off.
-- Automatic management keeps one eligible sync active and pauses alternatives.
-- Reorders global sync priority using arrows beside the plugin status entries.
-- Defaults to PlayerSync, Lightless Sync, then Snowcloak for new configurations; preserves existing saved orders. See [the comparison and rationale](SYNC-PLUGIN-COMPARISON.md).
-- Saves global priority and each character's preferred sync across reloads.
-- Offers all three plugins in every character's preferred-sync dropdown.
-- Shows green WiFi status buttons for online plugins and red WiFi buttons with a slash for offline plugins, after the priority arrows.
-- Clicking a supported online WiFi button disconnects that sync service for all paired players using its saved native connection pause.
-- Clicking a supported offline WiFi button resumes the loaded sync plugin using its existing server and account setup.
-- Shows connection progress, errors, and unsupported-control explanations; prevents repeated requests while a connection change is running.
-- Hovering a WiFi button shows connection details; clicking an unavailable or busy button opens those details.
-- Shows a clickable plugin-check badge beside each sync: red for required problems, amber for optional extras needing attention, green **Integrations** when all checked integrations are ready, and gray when checks are unavailable.
-- Shows integration info boxes by default, with green boxes hidden by default; both settings are saved across reloads.
-- Separates required plugins from optional features and explains what each adds, its status, and how to fix missing, disabled, incompatible, or unready integrations.
-- Reads each loaded sync's own integration availability, including while disconnected; only lists known optional integrations exposed by that version.
-- Treats PlayerSync's Moodles and Loci as alternatives and explains the conflict when both report ready.
-- Offers verified project links and custom-repository URL copying for every listed integration, including ready plugins. Labels plugins available through Dalamud's official repository and keeps separate links/searches for Moodles and Loci. See [INTEGRATION-PLUGINS.md](INTEGRATION-PLUGINS.md).
-- Provides Find buttons that search Dalamud's plugin installer and updates plugin checks automatically.
-- Adds **Sync List**, **Syncshells**, and **Statistics** tabs below the theme selector.
-- **Syncshells:** one joined-shell list with provider filters and native pause, media, and profile controls where supported. See [provider support and limitations](SYNCSHELLS.md).
-- Keeps search and Nearby / Online / Offline user lists in **Sync List**; search includes aliases and native UIDs.
-- Gives each Sync List character Reload last data and Cycle pause controls for its active route; Preferred sync controls automatic route selection. Expanded syncshell rosters keep their per-member controls.
-- Confirms shell-wide pause before sending it. PlayerSync includes its native non-sticky-member reason changes while retaining durable alternatives for manager-owned restoration records.
-- Coordinates cycle pause through confirmed native permission requests rather than untrackable fire-and-forget cycle helpers. Saves restoration before pausing, waits for confirmation, then resumes; reload restores an interrupted cycle instead of replaying it.
-- Shows visible paired players' estimated VRAM for Lightless Sync, Snowcloak, and PlayerSync in **Statistics**, including all visible pairs.
-- Uses Lightless's optimized estimates where available, Snowcloak's applied or reported estimates, and PlayerSync's applied estimates.
-- Shows **Total (sum)** in MiB or GiB and marks unavailable or incomplete reports clearly.
-- Updates statistics automatically; excludes your own character and explains possible double counting of overlapping syncs and shared resources.
-- Service reconnection keeps saved character pauses and automatic duplicate-selection rules in effect.
-- Automatic management can select a fallback after its five-second grace period.
-- Keeps online plugin names green in every theme.
-- Waits more than five seconds before replacing a disconnected active sync.
-- Keeps existing backup pauses through brief disconnections.
-- Selects an eligible connected fallback using the preferred sync and priority order.
-- **Keep fallback sync until player returns:** enabled by default; avoids switching back when a service reconnects.
-- Detects a character leaving Nearby and returning, then uses their preferred sync or priority again.
-- Allows disabling that fallback setting to return to the preferred sync as soon as it is available.
-- Labels a retained fallback as **Managed · fallback**.
-- **Pause All / Resume:** controls one character across all identified syncs.
-- **Media…:** pauses or resumes synced animation, sound, and VFX mods for one character across identified syncs or per plugin.
-- **Media for all pairs:** applies media choices to all listed accounts on connected sync services or one service, including currently offline accounts.
-- Media restrictions affect both directions, preserve unrelated permission bits and full-pair pauses, and show restrictions set by the other player.
-- Native sync services retain media choices; disconnected services and future pairs are excluded from each action.
-- Changes individual media permissions rather than syncshell defaults; sets the native Sticky flag where supported.
-- Queues media batches within the shared request limit and waits for native confirmation; shows pending changes and separate media errors.
-- Updates saved pause restoration records so resuming or unloading the manager preserves explicit media choices.
-- **Recent audio:** shows the last 60 seconds of reported activity in Statistics, including pairs absent from the duplicate list, with a Media shortcut.
-- Shows Lightless's currently playing sound paths and remembers observed playback for up to 60 seconds during the current session.
-- Labels PlayerSync sound-resource loads separately because loading does not confirm playback; Lightless load-only reports also say Sound loaded.
-- Shows recent audio under duplicate character names; explains that companions and shared sound paths can affect attribution.
-- Reports unsupported Snowcloak audio activity and changed audio contracts without interrupting sync management.
-- Saves manual character pause choices while offline; manual pauses override automatic management.
-- Preserves existing external pauses and unrelated pair permissions.
-- Uses local download/application holds for supported Snowcloak versions.
-- Uses server pair-permission pauses for Lightless Sync, PlayerSync, and compatible older Snowcloak versions.
-- Requests cached appearance data after pause/restoration when supported, with one guarded follow-up after the handoff settles.
-- Retries failed pause/restoration requests at 30-second intervals for three retries, then every five minutes. Running requests are never duplicated. Deliberate native changes remain preserved and can be explicitly returned to management with Retry; failures no longer stop at a **Needs attention** state.
-- Saves pause-restoration records and retries unfinished restoration after reconnection or reload.
-- Turning management Off keeps existing pauses in place and stops automatic pause/resume decisions. Resume releases a character's retained manager pauses; turning management On reapplies the saved rules.
-- Keeps provider pauses in place when the plugin unloads by default. The **Resume all paused syncs when XSM is disabled or updated** setting opts into cleanup.
-- **Settings gear:** opens settings beside the main window's title-bar controls.
-- **Stale index expiry:** None, 7/30/60/90/180 days, or one calendar year; defaults to 30 days for settings without a saved choice. Persists last-seen Online across reloads, independent of Nearby; removes expired character associations while retaining pause-restoration records and saved preferences. Existing entries begin tracking on upgrade.
-- **Clear cache:** removes indexed characters, observations, saved manual pauses, and cached error/retry state.
-- Cache clearing preserves priorities, preferred syncs, theme, section states, and settings; requests restoration of manager pauses.
-- Shows a red alpha-test warning below the cache-clear button.
-- Provides twelve themes: DarkStyle, ForestGreen, Amethyst, Sapphire, AmberYellow, Dracula, CatppuccinMocha, GruvboxHard, CrimsonVesuvius, RoseQuartz, Cyberpunk, and PaperAndInk.
-- Uses RoseQuartz by default and saves the selected theme.
-- Applies styling only to this plugin's windows.
-- Checks plugin connections and player sync states automatically once per second.
-- Spreads refresh work across framework frames with a cooperative 2 ms budget and caches reflection lookups to reduce refresh hitches.
-- Saves routine index updates in the background while keeping restoration saves synchronous and ordered.
-- Requires successful restoration-record saves before pause retries and retains recovery information for delayed pause and media responses.
-- When shutdown cleanup is enabled, releases only the manager's own Snowcloak holds even if configuration saves fail, while retaining recovery records.
-- Groups existing backup pauses by character to avoid repeated full-list selection scans.
-- Reuses the grouped character view between frames and skips controls in rows outside the visible window.
-- Uses standard Dalamud logging for lifecycle, connection changes, actions, and errors, with rate-limited slow-step diagnostics.
-- Opens the main window with `/syncmanager` or `/xsm` and settings with `/syncmanager config` or `/xsm config`.
-- Provides a custom Dalamud repository manifest and release ZIP packaging for publishing.
-- Opens master installer-feed updates as PRs for human review and merging; dev feed updates remain automatic.
-- Labels the plugin as an alpha test release.
+Short list. How it works: [TECHNICAL.md](TECHNICAL.md).
+
+## Supported syncs
+
+- PlayerSync, Lightless Sync, and Snowcloak, all at once.
+- Players are merged only when character name and home world match.
+
+## Sync List
+
+- **Nearby**, **Online**, and **Offline** sections. Nearby and Online split into **Direct pairs & preferred permissions** and **Other players**.
+- Shows every pair from connected syncs, not just duplicates.
+- Remembers players across logouts, disconnects, and reloads.
+- Search by name, world, alias, or UID.
+- Section open/closed state is saved.
+
+## Automatic management
+
+- One button: green **On**, red **Off**. Starts Off.
+- Keeps one sync active per player and pauses the rest.
+- Global priority order with arrows. Default: PlayerSync → Lightless Sync → Snowcloak. [Why?](SYNC-PLUGIN-COMPARISON.md)
+- **Preferred sync** per player overrides the global order.
+- Switches to a fallback sync after 5 seconds offline.
+- **Keep fallback sync until player returns** (on by default).
+- **Control level**: **Interface** (respects your changes in sync plugins) or **Orchestrator** (XSM's choice wins).
+- Never removes pauses you made in a sync plugin.
+
+## Per-player controls
+
+- **Pause All / Resume** across every sync. Works for offline players too.
+- **Media…**: turn synced animations, sounds, and VFX on or off. For all syncs or one.
+- **Reload last data** and **Cycle pause** for the active route.
+- **Retry** for failed or suspended routes.
+- Profile buttons **L**, **S**, **P** open the sync's own profile viewer.
+
+## Whole-account controls
+
+- **Media for all pairs**: media settings for every pair at once.
+- WiFi button per sync: click to disconnect or reconnect that sync.
+- Plugin-check badge per sync: shows missing or outdated Penumbra, Glamourer, and optional plugins, with links and **Find** buttons. See [INTEGRATION-PLUGINS.md](INTEGRATION-PLUGINS.md).
+
+## Syncshells
+
+- One list of all joined shells from all syncs, with provider filters.
+- Pause (with confirmation), media, and profile controls where supported.
+- Expand a shell to see members and their controls.
+- Details: [SYNCSHELLS.md](SYNCSHELLS.md).
+
+## Statistics
+
+- Estimated VRAM per sync for visible pairs, and a total.
+- Recent sound activity (last 60 seconds) with a Media shortcut.
+
+## Safety and recovery
+
+- Saves a restoration record before every pause.
+- Retries failed requests: 3 times at 30 seconds, then every 5 minutes.
+- Picks up unfinished pauses after a reload or reconnect.
+- Pauses stay in place on unload, unless you turn on **Resume all paused syncs when XSM is disabled or updated**.
+- Stale players removed after 30 days by default (None, 7 days to 1 year).
+- **Clear cache** keeps your priority, preferences, and settings.
+
+## Interface
+
+- `/xsm` or `/syncmanager` opens the window. Add `config` for settings, `selftest` for a health check.
+- Twelve themes. RoseQuartz is the default. Styling only affects XSM's window.
+- Refresh work is spread across frames to avoid stutter.
+- Normal Dalamud logs, with warnings for slow steps.
+
+## Distribution
+
+- Custom Dalamud repository with regular and dev channels.
+- Master feed updates go through a reviewed pull request.
