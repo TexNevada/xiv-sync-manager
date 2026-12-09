@@ -362,6 +362,9 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
     internal string PausedPermissionsFrom(PairSnapshot pair, string fingerprint) => Fingerprint(ChangePaused(
         Enum.ToObject(GetOwnPermissions(pair).GetType(), ulong.Parse(fingerprint, CultureInfo.InvariantCulture)), true));
 
+    internal string UnpausedPermissionsFrom(PairSnapshot pair, string fingerprint) => Fingerprint(ChangePaused(
+        Enum.ToObject(GetOwnPermissions(pair).GetType(), ulong.Parse(fingerprint, CultureInfo.InvariantCulture)), false));
+
     internal Task SetMedia(PairSnapshot pair, MediaKind kind, bool disabled)
     {
         EnsureCurrent(pair);

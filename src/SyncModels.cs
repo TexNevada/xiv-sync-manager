@@ -133,7 +133,9 @@ internal sealed class DuplicatePolicy
     private readonly HashSet<string> pinnedFallbacks = new(StringComparer.Ordinal);
     private readonly HashSet<string> departedFallbacks = new(StringComparer.Ordinal);
     private HashSet<string> previousPauses = new(StringComparer.Ordinal);
+    private readonly HashSet<string> foreignPausesToResume = new(StringComparer.Ordinal);
 
+    internal IReadOnlyCollection<string> ForeignPausesToResume => foreignPausesToResume;
     internal bool IsWaitingForReconnect(string identity) => waitingForReconnect.Contains(identity);
     internal bool IsKeepingFallback(string identity) => pinnedFallbacks.Contains(identity);
     internal SyncProvider? SelectedProvider(string identity) =>
@@ -168,6 +170,7 @@ internal sealed class DuplicatePolicy
             else disconnectedSince.TryAdd(provider.Provider, now);
         }
         waitingForReconnect.Clear();
+        foreignPausesToResume.Clear();
         if (!configuration.AutomaticManagement)
         {
             ResetSelections();
@@ -230,11 +233,12 @@ internal sealed class DuplicatePolicy
                 continue;
             }
 
+            var orchestrate = configuration.ControlMode == SyncControlMode.Orchestrator && group.Length > 1;
             var candidates = group.Where(p => p.Adapter.Connected && !p.OtherPaused && !p.ExternalHold
                 && !configuration.IsManuallyPaused(p)
                 && !configuration.AutomaticExceptions.Contains(p.Key)
                 && (p.Online || p.Visible || (visibleCharacters.Contains(identity) && IsRestorable(p)))
-                && (!p.OwnPaused || !p.Adapter.LocalHolds && IsRestorable(p))).ToList();
+                && (!p.OwnPaused || !p.Adapter.LocalHolds && (orchestrate || IsRestorable(p)))).ToList();
             if (candidates.Count == 0)
             {
                 // Retain an outage decision until a fallback becomes available, and retain a pin
@@ -257,6 +261,8 @@ internal sealed class DuplicatePolicy
 
             // Release the winner's pause while keeping existing backups held until restoration completes.
             PreservePauses(identity, winner.Provider);
+            if (orchestrate && winner.OwnPaused && !configuration.OwnedPauses.ContainsKey(winner.Key))
+                foreignPausesToResume.Add(winner.Key);
             if (winner.OwnPaused || winner.ManagerHeld
                 || (configuration.OwnedPauses.TryGetValue(winner.Key, out var restoring) && restoring.RestoreRequested)) continue;
 

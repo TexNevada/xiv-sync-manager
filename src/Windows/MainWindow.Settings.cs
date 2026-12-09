@@ -71,6 +71,15 @@ public sealed partial class MainWindow
         ImGui.Spacing();
 
         SettingsHeading("Behaviour");
+        ImGui.TextUnformatted("Control level");
+        var mode = (int)plugin.Configuration.ControlMode;
+        ImGui.SetNextItemWidth(220 * ImGuiHelpers.GlobalScale);
+        if (ImGui.Combo("##ControlMode", ref mode, "Interface (step back on plugin changes)\0Orchestrator (XSM decides)\0"))
+            plugin.Coordinator.SetControlMode((SyncControlMode)mode);
+        ImGui.TextWrapped(plugin.Configuration.ControlMode == SyncControlMode.Orchestrator
+            ? "XSM owns pause state for characters on more than one sync. If a sync plugin resumes a route XSM paused, or pauses the route XSM picked, XSM changes it back. Sound/VFX/animation edits are kept. Characters on a single sync are never touched."
+            : "XSM sends pause and resume requests. If you resume or pause a route in its own sync plugin, XSM leaves that pair alone until you hand it back. Sound/VFX/animation edits are kept.");
+        ImGui.Spacing();
         var keepFallback = plugin.Configuration.KeepFallbackUntilReentry;
         if (BoldCheckbox("Keep fallback sync until player returns", ref keepFallback))
             plugin.Coordinator.SetKeepFallbackUntilReentry(keepFallback);
