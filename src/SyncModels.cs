@@ -35,6 +35,10 @@ public sealed class PairSnapshot
     public bool ManagerFullyHeld { get; init; }
     // PlayerSync proximity pairs without a direct pair or regular shell; never auto-managed.
     public bool ZoneSyncOnly { get; init; }
+    // Individually paired (not only via a syncshell).
+    public bool DirectPair { get; init; }
+    // Native Sticky/preferred permissions set for this user.
+    public bool PreferredPermissions { get; init; }
     public required string Permissions { get; init; }
     public required string PauseReason { get; init; }
     public ProfileStatus Profile { get; init; } = new(ProfileAvailability.Unknown, "Profile has not been checked.");
@@ -122,6 +126,7 @@ public sealed record DuplicateCharacter(string Identity, string DisplayName, boo
     IReadOnlyList<SyncProvider> Providers, IReadOnlyList<PairSnapshot> Pairs)
 {
     public bool Nearby { get; init; }
+    public bool Priority => Pairs.Any(p => p.DirectPair || p.PreferredPermissions);
 }
 
 internal sealed class DuplicatePolicy
