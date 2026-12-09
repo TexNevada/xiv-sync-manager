@@ -616,23 +616,25 @@ public sealed partial class MainWindow : Window, IDisposable
                 status = historicalPair.Profile with { Description = historicalPair.Profile.Description
                     + " This is the last known pair account; its current character identity cannot be verified while paused." };
             var present = status.Availability is ProfileAvailability.Available or ProfileAvailability.Cached;
-            var colour = status.Availability == ProfileAvailability.Paused ? Palette.WarnFill
-                : present ? Palette.GoodFill : Palette.NeutralFill;
-            var icon = status.Availability == ProfileAvailability.Paused ? FontAwesomeIcon.PauseCircle
+            var syncPaused = historicalPair != null || status.Availability == ProfileAvailability.Paused
+                || pair is { } p && (p.OwnPaused || p.ExternalHold);
+            var syncLive = !syncPaused && pair is { Online: true };
+            var colour = syncPaused ? Palette.NeutralFill : syncLive ? Palette.GoodFill : Palette.NeutralFill;
+            var icon = syncPaused ? FontAwesomeIcon.Pause
                 : present ? FontAwesomeIcon.AddressCard
                 : status.Availability == ProfileAvailability.NoProfile ? FontAwesomeIcon.Ban
                 : status.Availability == ProfileAvailability.Unavailable ? FontAwesomeIcon.ExclamationCircle
                 : FontAwesomeIcon.QuestionCircle;
             bool clicked;
-            using (ImRaii.PushStyle(ImGuiStyleVar.DisabledAlpha,
-                       status.Availability == ProfileAvailability.Paused ? 1f : ImGui.GetStyle().DisabledAlpha))
+            using (ImRaii.PushStyle(ImGuiStyleVar.Alpha, ImGui.GetStyle().Alpha * 0.55f, syncPaused))
             using (ImRaii.Disabled(!status.CanOpen))
                 clicked = FilledIconTextButton(icon, UiPalette.ProviderLetter(provider), colour);
             DrawProviderStripe(provider);
             var error = pair == null ? null : coordinator.ProfileErrorFor(pair);
             var action = status.CanOpen ? "Click to open this sync's profile viewer."
                 : string.IsNullOrEmpty(status.OpenUnavailableReason) ? "No current pair is available to open." : status.OpenUnavailableReason;
-            Tooltip($"{provider.DisplayName()} · {status.Label}\n{status.Description}\n{action}"
+            var syncState = syncPaused ? "Paused" : syncLive ? "Online (active)" : "Offline";
+            Tooltip($"{provider.DisplayName()} · {syncState} · {status.Label}\n{status.Description}\n{action}"
                 + (error == null ? string.Empty : $"\nCould not open: {error}"));
             if (clicked && pair != null && coordinator.OpenProfile(pair) != null)
                 ImGui.OpenPopup("profileError");
