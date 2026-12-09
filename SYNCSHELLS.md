@@ -1,34 +1,87 @@
-# Native syncshell contracts
+# Syncshells
 
-Source inspection, not an in-game compatibility claim. The manager uses the loaded plugin's own membership and permission state. It never contacts a sync server directly, creates a membership cache, or substitutes per-player actions.
+How the **Syncshells** tab works with each sync, and what to test in game.
 
-| Provider and client source inspected | Joined membership (includes empty shells) | Pause / Resume with nobody nearby | Sound / VFX / Animations | Shell profile | State readback |
-| --- | --- | --- | --- | --- | --- |
-| Lightless Sync [3.3.0.0](https://git.lightless-sync.org/Lightless-Sync/LightlessClient/src/tag/3.3.0.0/LightlessSync), [3.3.3.0](https://git.lightless-sync.org/Lightless-Sync/LightlessClient/src/tag/3.3.3.0/LightlessSync) | `PairManager.GetCollectionView().GroupsByGid` (all group DTOs, not visible rows) | Yes by native contract: `UI/PairList/CompactUI.PairList.cs` → `ToggleFolderPause` → `GroupChangeIndividualPermissionState(GroupPairUserPermissionDto)` for the local UID and GID | All three personal shell preferences via the same endpoint; `UI/PairList/PairListFlyoutMenuRenderer.cs` | Same native viewer as the menu: `GroupProfileOpenStandaloneMessage(GroupData)`; native visibility, moderation and content checks apply | The group DTO's `GroupUserPermissions`; native callback updates `PairManager.UpdateGroupPairPermissions` |
-| Snowcloak [4.2.4.0](https://github.com/Eauldane/SnowcloakClient/tree/4.2.4.0/Snowcloak), [5.2.2.1](https://github.com/Eauldane/SnowcloakClient/tree/c6a9f58177c4a4d2c45a78a2eddba3adccede406/Snowcloak) | `PairManager.Groups`, the independent joined-group registry | Yes by native contract: `UI/Components/GroupPanel.cs` flips the shell's `Paused` flag then calls `GroupChangeIndividualPermissionState`; no member lookup | All three personal shell allowances via the same endpoint; owner-imposed restrictions can still take precedence | Unsupported: group menu has an events window and admin panel, not a shell profile. Character profiles are not a substitute. | The group DTO's `GroupUserPermissions`; current-user callback routes to `PairManager.SetGroupUserPermissions` |
-| PlayerSync [1.15.5.7](https://github.com/universalconquistador/MareSynchronosClient/tree/26c483bd71bb5278a476a87dae97d94f07b04853/PlayerSync), [1.15.6.3](https://github.com/universalconquistador/MareSynchronosClient/tree/69a48d2af5cc36c4eae78dbac370c4c10216d918/PlayerSync) | `PairManager.Groups`, independent of member visibility | Supported with confirmation when native reason contracts are available: `UI/Components/DrawFolderGroup.cs` writes `PauseSyncshell` for non-sticky members, then changes the shell permission. The manager saves the expected reason alternative for owned pauses first, validates current native state, and reconciles the actual reason without losing restoration ownership. Missing rosters, unresolved member operations or changed contracts block the request rather than skipping native side effects. | All three personal shell preferences via the same group endpoint; the media paths do not write per-player pause reasons | `OpenSyncshellProfilePanel(GroupFullInfoDto)` opens the native viewer. It shows no-profile state itself. Its window title is alias-based: close an open same-named shell profile before opening another. The manager does not retarget or rename native windows. | The group DTO's `GroupUserPermissions`; native callback routes to `PairManager.UpdateGroupPairPermissions` |
+XSM only uses each sync plugin's own shell data and buttons. It never talks to a sync server directly and never keeps its own copy of shell membership.
 
-All permissions shown are the current user's native shell settings, not admin defaults or a prediction of effective per-member behavior. Every write preserves all other bits from the latest native shell state. Lightless uses its ready connection session; Snowcloak waits for native reconciliation when the client exposes that signal. PlayerSync and older Snowcloak versions read the current mask through their native `GroupsGetAll` endpoint on click rather than writing from a registry that may be stale after reconnect. That read is not cached and a changed connection aborts the action. A successful transport task alone is not confirmation: the manager waits for provider readback. The native profile viewer remains responsible for fetching and reporting inaccessible content.
+## What each sync supports
 
-## Member controls and recovery
+| | Lightless Sync | Snowcloak | PlayerSync |
+| --- | --- | --- | --- |
+| List joined shells (even empty ones) | Yes | Yes | Yes |
+| Pause / Resume with nobody nearby | Yes | Yes | Yes, with extra steps (below) |
+| Sound / VFX / Animations | Yes | Yes (shell owner rules can win) | Yes |
+| Open shell profile | Yes | **No** (Snowcloak has no shell profile) | Yes |
+| Member list | Yes | Yes | Yes |
 
-Expanded shells read native `GroupPairs` membership, including offline members. Each row retains the native UID and pair instance; its controls resolve only a matching current coordinator route from the same provider. Names are display-only, never action targets. Missing current routes remain visible but unavailable.
+Every write keeps all other permission bits as they are. XSM waits until the sync plugin reports the new state before it shows the change as done.
 
-Member controls are separate from shell settings. Pause/resume uses manager-owned restoration, retaining unrelated permission bits and external choices. Existing native/other-player pauses are not silently overridden; global character pauses must be resumed at character level first. Sound, VFX and Animations show individual native preferences, with yellow Off and green On. Profiles use native viewers. Reload last data invokes the supported provider's forced cached-data method for nearby, online, unpaused users; it is not a fresh server download.
+### Source checked
 
-Cycle pause is available for online, unpaused, unmanaged routes. It uses the native `UserSetPairPermissions` pause and resume endpoints in the same order as the native menu, but both stages pass through the manager's durable ownership and confirmation pipeline. It deliberately does not call older PlayerSync/Snowcloak cycle helpers, which return a completed task while their background permission writes can still run. The first request must settle and its pause be observed before resume; other operations remain excluded until restoration completes. Interrupted cycles restore on reload instead of starting another cycle. Snowcloak cycles use native permissions, not its manager-local holds.
+| Sync | Versions |
+| --- | --- |
+| Lightless Sync | [3.3.0.0](https://git.lightless-sync.org/Lightless-Sync/LightlessClient/src/tag/3.3.0.0/LightlessSync), [3.3.3.0](https://git.lightless-sync.org/Lightless-Sync/LightlessClient/src/tag/3.3.3.0/LightlessSync) |
+| Snowcloak | [4.2.4.0](https://github.com/Eauldane/SnowcloakClient/tree/4.2.4.0/Snowcloak), [5.2.2.1](https://github.com/Eauldane/SnowcloakClient/tree/c6a9f58177c4a4d2c45a78a2eddba3adccede406/Snowcloak), [6.0.1.1](https://github.com/Eauldane/SnowcloakClient/tree/6.0.1.1/Snowcloak) |
+| PlayerSync | [1.15.5.7](https://github.com/universalconquistador/MareSynchronosClient/tree/26c483bd71bb5278a476a87dae97d94f07b04853/PlayerSync), [1.15.6.3](https://github.com/universalconquistador/MareSynchronosClient/tree/69a48d2af5cc36c4eae78dbac370c4c10216d918/PlayerSync), [1.15.6.6](https://github.com/universalconquistador/MareSynchronosClient/tree/d8a6a330707fe3b89bee299460158fb4b9eae767/PlayerSync) |
 
-Failed character pause/restoration requests retry three times at 30-second intervals, then every five minutes while still desired. Pending requests are never duplicated. Native choices remain preserved rather than being reset by retry. Shell settings and reload/cycle button clicks are not automatically replayed.
+This is a source check, not an in-game test.
 
-## In-game acceptance checklist
+## Per sync details
 
-- Check compact rows at the default window size and with a long shell name. Service shows Lightless, Snowcloak, or PlayerSync; Syncshells shows the shell name. The left arrow expands the provider's native `GroupPairs` roster by GID beneath the shell name (Lightless exposes it on its collection view). Compare against the native list with all members offline. Check empty and unavailable rosters, including shells with the same display name. Member lists are read only for expanded, visible shells; aliases fall back to native UIDs.
-- Check that Pause and Resume use the native-style pause and play icons, unsupported pause shows `N/A`, and each media control stays on the same line while pending. Confirm the app's amber/yellow treatment for Off and green for On, including in the PaperAndInk theme.
-- With all three loaded, compare joined shells against the native menus, including an empty shell and same-named shells. Toggle each provider and confirm only its rows hide. Turn off automatic duplicate management and repeat.
-- In each provider, cancel the shell pause confirmation and verify nothing changes; then confirm pause and resume with zero nearby members and with all members offline. Confirm both directions in native menus. For PlayerSync, verify non-sticky pause reasons change and manager-owned pair pauses remain restorable. Repeat with automatic management Off.
-- For each provider, change one media setting at a time. Check the corresponding native setting, the other two flags, and any unrelated individual pair permissions. Change it back in the native menu and verify the manager refreshes.
-- Open each supported native profile, including two same-named shells in succession. Test a hidden/unavailable profile in the native viewer. Check that Snowcloak's disabled `N/A` profile button matches the size of `Open` and explains why on hover.
-- Disconnect or unload one provider while keeping the other two loaded. Check list and action status before and after reconnect; no request should replay. Reload the manager and verify it reads shell settings from the plugins again.
-- Compare all Nearby, Online and Offline users with native lists, including accounts never identified as duplicates. Check same aliases/UIDs across providers remain distinct until character identity is verified.
-- Expand both character routes and shell rosters. Check pause/media controls, profiles, reload and cycle buttons. Verify disabled controls explain offline, existing pause and pending states. Check long names, horizontal scrolling and amber/green media states.
-- Cycle an active route, then reload the manager between its two stages. Verify the interrupted pause restores and never restarts a cycle. Test a slow native request: it must remain excluded from conflicting operations, not time out into a second request.
+**Lightless Sync**
+- Shells: `PairManager.GetCollectionView().GroupsByGid`.
+- Pause and media: `GroupChangeIndividualPermissionState`, the same call as Lightless's own folder menu.
+- Profile: `GroupProfileOpenStandaloneMessage`.
+
+**Snowcloak**
+- Shells: `PairManager.Groups`.
+- Pause and media: flips the flag, then calls `GroupChangeIndividualPermissionState`. Same as Snowcloak's `GroupPanel`.
+- No shell profile. The button shows `N/A`.
+
+**PlayerSync**
+- Shells: `PairManager.Groups`.
+- Pause: PlayerSync's own menu also sets the pause reason `PauseSyncshell` for every non-sticky member. XSM does the same so behaviour matches. It saves its own restoration records first, so its own pauses can still be undone.
+- If the member list is missing or anything looks changed, the pause is **blocked**, not sent half-done.
+- Profile: `OpenSyncshellProfilePanel`. The window title uses the shell alias. Close an open profile before opening another shell with the same name.
+
+PlayerSync and older Snowcloak builds read the current shell settings from the server (`GroupsGetAll`) when you click. If the connection changes during the click, the action stops.
+
+## Member rows
+
+- Expanding a shell shows its native member list, including offline members.
+- Each row acts on the matching pair by UID, never by name.
+- Members without a current route are shown but greyed out.
+- Pause/Resume uses the same safe restoration as the Sync List.
+- Media shows your own settings per member: amber = Off, green = On.
+- **Reload last data** reapplies cached data. It doesn't download fresh data.
+- **Cycle pause** pauses, waits for confirmation, then resumes. If XSM reloads in between, it restores the pause instead of starting over.
+
+Shell setting changes and button clicks are never retried automatically.
+
+## In-game checklist
+
+**Layout**
+- [ ] Rows fit at default window size and with long shell names.
+- [ ] Pause shows pause/play icons. Unsupported shows `N/A`.
+- [ ] Amber Off and green On in every theme, including PaperAndInk.
+
+**Lists**
+- [ ] Shells match each sync's own menu, including empty and same-named shells.
+- [ ] Provider filter buttons hide only that sync's rows.
+- [ ] Expanded member lists match the native list, with everyone offline too.
+
+**Pause**
+- [ ] Clicking **Pause** opens a confirmation. **Cancel** changes nothing.
+- [ ] Pause and resume with nobody nearby and everyone offline. Check the sync's own menu.
+- [ ] PlayerSync: non-sticky members get the shell pause reason. XSM's own pauses still restore.
+- [ ] Repeat with Sync management Off.
+
+**Media and profiles**
+- [ ] Change one media setting. The other two and unrelated pair permissions stay the same.
+- [ ] Change it back in the sync plugin. XSM updates.
+- [ ] Open each supported profile, including two same-named shells. Snowcloak shows `N/A` with a tooltip.
+
+**Recovery**
+- [ ] Disconnect or unload one sync. The others keep working. Nothing replays on reconnect.
+- [ ] Reload XSM mid-cycle. The pause restores and the cycle doesn't restart.
+- [ ] A slow request blocks conflicting actions and isn't sent twice.

@@ -1,8 +1,17 @@
-# Integration projects and installation repositories
+# Where to get integration plugins
 
-Links verified on **2026-10-08** against project pages, the maintained Sea of Stars feed, Dalamud's official feed, and the projects' own custom feeds. The manager lists these integrations only when the selected sync exposes their corresponding callers.
+Penumbra and Glamourer are **required** by every sync. The rest are optional extras.
 
-In the integration popup, **Project** opens the project's page in your browser. **Copy repo URL** copies the installation feed below. Paste it in `/xlsettings > Experimental > Custom Plugin Repositories`, add it, enable it, and save. Then open `/xlplugins > All Plugins > All` and search for the plugin, or use **Find** in the popup. Adding a repository makes plugins available; it does not install them automatically.
+## How to install one
+
+1. Click the plugin-check badge next to a sync in `/xsm`.
+2. Click **Copy repo URL** (skip this for plugins from Dalamud's official repository).
+3. Paste it into `/xlsettings` → **Experimental** → **Custom Plugin Repositories**, enable it, and save.
+4. Click **Find**, or search for the plugin in `/xlplugins`.
+
+Adding a repository doesn't install anything. You still pick what to install.
+
+XSM only lists a plugin when that sync has code for it. Links last checked **2026-10-08**.
 
 | Integration | Project / documentation | Installation repository |
 | --- | --- | --- |
@@ -23,10 +32,12 @@ In the integration popup, **Project** opens the project's page in your browser. 
 
 [sea]: https://raw.githubusercontent.com/Ottermandias/SeaOfStars/main/repo.json
 
-[Sea of Stars](https://github.com/Ottermandias/SeaOfStars) is a collection authorized by the contained projects. Add its URL once to access Penumbra, Glamourer, Customize+, Simple Heels, Brio, and Moodles; select which plugins to install yourself.
+[Sea of Stars](https://github.com/Ottermandias/SeaOfStars) is one feed that covers Penumbra, Glamourer, Customize+, Simple Heels, Brio, and Moodles. Add it once.
 
-PlayerSync's **Moodles / Loci** row links to both projects separately. Use one at a time, as required by PlayerSync. A ready status does not establish conversion between their status-effect formats.
+Notes:
 
-Pulsar shares music files and playback position through Lightless. Intoner shares saved furniture, object, VFX, and lighting layouts through Lightless. These remain optional; normal character appearance syncing does not require installing them. See [SYNC-PLUGIN-COMPARISON.md](SYNC-PLUGIN-COMPARISON.md) for service support and priority tradeoffs.
+- **Moodles / Loci (PlayerSync):** use only one. Their data isn't converted between each other.
+- **Pulsar and Intoner (Lightless only):** share music playback and object layouts. Not needed for normal appearance sync.
+- **Ktisis (Snowcloak 6.x):** Snowcloak now reads Ktisis posing state. XSM doesn't show it in the plugin check yet.
 
-The code's corresponding link definitions are in [IntegrationDiagnostics.cs](src/Integrations/IntegrationDiagnostics.cs). Project and installation addresses can change; revisit these sources when updating the catalog.
+How the syncs compare: [SYNC-PLUGIN-COMPARISON.md](SYNC-PLUGIN-COMPARISON.md). The links in code live in [IntegrationDiagnostics.cs](src/Integrations/IntegrationDiagnostics.cs). Update both together.

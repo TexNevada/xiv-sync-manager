@@ -1,219 +1,91 @@
 # XIV Sync Manager
 
-**Using more than one sync plugin? Let XIV Sync Manager handle the duplicate syncing for you.**
+**Using more than one sync plugin? XIV Sync Manager (XSM) stops the same player from syncing through all of them at once.**
 
-When the same player is syncing through PlayerSync, Lightless, and Snowcloak, XIV Sync Manager can automatically keep your chosen plugin active and pause that player in the others. You choose your preferred order—or pick a different plugin for a specific player—and the manager handles the switching.
+If a player shows up in PlayerSync, Lightless Sync, and Snowcloak, XSM keeps one sync active and pauses that player in the others. You pick the order. You can also pick a different sync for one player. If your chosen sync disconnects, XSM can switch to the next one.
 
-If your chosen plugin disconnects, it can switch to another available plugin.
+It's free and open source. It sends no data or usage information anywhere. Your settings stay on your computer.
 
-You can also pause a player across all supported plugins, control synced sounds, animations, and visual effects, and see your remembered players in one list. Your choices stay saved between sessions, and automatic management only starts when you turn it on.
-
-I made this for my own use and decided to share it with anyone who finds it helpful. **It's free and open source. I'm not asking for money, and it doesn't send me your data or usage information.** Your settings and remembered player list stay on your computer.
-
-**Yes, this project is made with AI.** I understand that some people aren't comfortable with that, and that's fine. Using it is entirely optional. If it isn't for you, there's no pressure to install it.
-
-All code is manually audited, security reviewed & has to go through a human approval before going to the main branch. It’s still in alpha, so feedback is appreciated. Tell me what works, what feels awkward, or what could make it more useful for you.
+**Yes, this project is made with AI.** If that isn't for you, that's fine. Every change gets a human review before it reaches the `master` branch. See the [AI Declaration](AI-DECLARATION.md).
 
 [Get XIV Sync Manager](https://github.com/TexNevada/xiv-sync-manager) · [Join the Discord](https://discord.gg/EM2Eth5rd8) · [Share feedback](https://github.com/TexNevada/xiv-sync-manager/issues)
 
----
+> **Alpha:** features are still being tested in game. Feedback is welcome.
 
-> **Alpha test release:** Features and sync integrations are still being validated in game.
+## Install
 
-A Dalamud plugin for managing characters synchronized through Lightless Sync, Snowcloak, and PlayerSync.
+1. In game, open `/xlsettings` → **Experimental** → **Custom Plugin Repositories**.
+2. Add **one** of these URLs and save:
 
-See [FEATURES.md](FEATURES.md) for the bullet-point feature list.
+   | Channel | URL |
+   | --- | --- |
+   | Regular (`master`) | `https://raw.githubusercontent.com/TexNevada/xiv-sync-manager/master/xivsyncmanager.json` |
+   | Development (`dev`) | `https://raw.githubusercontent.com/TexNevada/xiv-sync-manager/dev/xivsyncmanager.json` |
 
-The default priority is **PlayerSync > Lightless Sync > Snowcloak**. See [SYNC-PLUGIN-COMPARISON.md](SYNC-PLUGIN-COMPARISON.md) for the feature comparison and reasoning. Players can reorder services or choose a preferred sync per character; existing saved orders are preserved.
+3. Open `/xlplugins` and search for **XIV Sync Manager**. The dev build is labelled **[Dev]**.
 
-This plugin targets Dalamud API 15. The user reported the initial version working in game; the updated character cache and themed UI still need an in-game check. Compatibility depends on the installed sync plugins exposing the methods and properties used by the integrations.
+Use only one channel. Both install the same plugin and share settings. If you switch to a channel with the same or a lower version, Dalamud may ask you to reinstall.
 
-## Installing through Dalamud
+## Quick start
 
-Each branch has its own [xivsyncmanager.json](xivsyncmanager.json) installer feed, updated automatically after a successful release. Choose one channel:
+1. Open `/xsm` (or `/syncmanager`).
+2. Use the arrows to set your sync order. The default is **PlayerSync → Lightless Sync → Snowcloak**. [Why this order?](SYNC-PLUGIN-COMPARISON.md)
+3. Try **Pause All** and **Resume** on one player to check it works.
+4. Turn on **Sync management** (the button turns green). It starts **Off**.
 
-| Channel | Custom repository URL |
+`/xsm config` opens settings. `/xsm selftest` runs a read-only health check and prints the result in chat.
+
+## What you get
+
+| Tab | What it shows |
 | --- | --- |
-| Regular releases (`master`) | `https://raw.githubusercontent.com/TexNevada/xiv-sync-manager/master/xivsyncmanager.json` |
-| Development releases (`dev`) | `https://raw.githubusercontent.com/TexNevada/xiv-sync-manager/dev/xivsyncmanager.json` |
+| **Sync List** | Your pairs in **Nearby**, **Online**, and **Offline** sections. Players on more than one sync are merged into one row. |
+| **Syncshells** | Every shell you joined, from all loaded syncs. Pause, media, and profile controls where the sync supports them. |
+| **Statistics** | Estimated VRAM per sync and recent sound activity. |
+| **Settings** | Sync order, theme, behaviour, cleanup, and diagnostics. |
 
-1. Open `/xlsettings` and go to **Experimental > Custom Plugin Repositories**.
-2. Add the repository URL for your chosen channel from the table above.
-3. Save the settings, open `/xlplugins`, and search for **XIV Sync Manager** to install it. The development feed labels its entry **[Dev]**.
+Per player you can:
 
-The JSON contains the plugin's metadata and installation/update ZIP URLs, following Dalamud's [custom repository format](https://dalamud.dev/plugin-publishing/custom-repositories/).
+- **Pause All / Resume** the player on every sync.
+- Choose a **Preferred sync** for that player.
+- Turn synced **Animations**, **Sounds**, and **VFX** on or off (**Media…**).
+- Open their profile in the original sync plugin (**L**, **S**, **P** buttons).
+- **Reload last data** or **Cycle pause** if their appearance looks wrong.
 
-Use only one of these repository URLs at a time: both channels install the same plugin identity and share its configuration. Development releases are GitHub prereleases, but their custom repository works without enabling Dalamud's testing-plugin mode. When switching to a channel with an equal or lower version, Dalamud may require a reinstall instead of offering an update. Both channels are still alpha software.
+The full list is in [FEATURES.md](FEATURES.md).
 
-## Using the manager
+## How it works in one minute
 
-Open `/syncmanager` or its optional shorthand `/xsm`. Priority and theme controls sit above the **Sync List**, **Syncshells**, and **Statistics** tabs. The gear beside the title-bar controls opens settings. `/syncmanager config`, `/xsm config`, and Dalamud's configuration button also open settings.
+- XSM uses each sync plugin's **own** code that is already loaded in the game. It never talks to a sync server itself. It never reads your login tokens.
+- A player is only merged across syncs when XSM sees the **same character name and home world**. Names or UIDs alone are never enough.
+- XSM pauses the extra routes. Snowcloak gets a local hold. Lightless and PlayerSync get a normal pair pause.
+- Lightless and PlayerSync pauses work **both ways**. If the other player prefers a different sync, you might end up with no shared route. Agree on one sync with friends who also use XSM.
+- XSM never removes a pause you made yourself in a sync plugin.
 
-- **Syncshells:** lists your joined shells from the loaded plugins, even when nobody is nearby. The three provider buttons only filter this tab. Pause/Resume works through Lightless Sync and Snowcloak; PlayerSync's pause is read-only here. Sound, VFX, and Animations use each provider's own shell settings. Lightless Sync and PlayerSync can open their native shell profile viewer; Snowcloak has no equivalent. No shell settings or filters are saved by the manager, and shell controls don't change its character priority or restoration records. See the [native compatibility matrix and in-game checklist](SYNCSHELLS.md).
-- **Duplicates only:** the Sync List shows remembered characters identified through at least two different sync services. There is no pair list.
-- **Profiles (experimental):** each duplicate row has buttons for its known syncs: **L** = Lightless, **S** = Snowcloak, **P** = PlayerSync. Green means a profile is reported or profile data is cached. Orange with a pause icon means PlayerSync hides the profile because either side of the pair is paused. Gray buttons use different icons for not checked, no profile reported, and unavailable; hover for the full explanation. A paused last-known account may be shown with an explicit unverified-character explanation, without enabling character actions. Click a supported button to open that sync's original profile viewer, which may fetch the profile and images. PlayerSync supplies an explicit presence flag; Snowcloak and Lightless use existing cached data. An empty cache means **Not checked**, and cached data can be empty or stale. Buttons are disabled when the viewer or a currently identified pair is unavailable; Snowcloak also needs the character's current identifier. No profile downloads are started by automatic checks, and profile viewing leaves character pause and priority choices intact.
-- **Nearby / Online / Offline:** Nearby appears first and contains indexed duplicate characters currently in the game's player object table. Online contains the remaining characters an identified sync reports online or visible. Offline contains the rest and starts collapsed. Each character appears in one section. Each section's open/closed choice is saved across changing counts, logouts, and plugin reloads. A disconnected service cannot report online status, but a character in view can still appear in Nearby.
-- **Pause All / Resume** applies to one character across their identified syncs. Offline choices are saved and applied when that character can be identified again. Resume clears the character's manual pause choice and requests restoration of pauses owned by the manager. Automatic management then applies the preferred sync or priority order.
-- **Reload last data / Cycle pause** act on the character's active sync route, named in the tooltip. Reload reapplies cached appearance data; Cycle temporarily pauses and resumes that route. Existing native pauses are protected. Use **Preferred sync** to change which route automatic management uses, and **Retry** to return failed or suspended routes to management.
-- **Media…:** each character has separate **Pause / Resume Animations**, **Sounds**, and **VFX** buttons, for all identified syncs together or one plugin. Green means your restriction is off; red means it is on. Mixed selections are labeled. These are native, bidirectional permissions for synced mods; they do not mute all normal game audio or stop all game effects. The other player's restrictions are shown and cannot be removed by your Resume button. Choices are retained by the sync services, including after the manager closes. Only currently identified pairs on connected services are changed; disconnected services and future pairs are excluded.
-- **Media for all pairs:** opens the same controls for every account currently listed by connected sync services, including nonduplicates and offline accounts, either across all plugins or for one service. This changes individual pair permissions rather than syncshell defaults. Where supported, the native Sticky flag keeps individual choices from being replaced by syncshell defaults. Pending operations show **Updating…** and failures appear inside the media menu. These explicit media changes leave full-pair pauses and unrelated flags intact. Cache clearing does not undo saved native media permissions.
-- **Recent audio:** **Statistics** lists reported activity from the last 60 seconds for all pairs, with player names where verified, or native names/account labels otherwise, and a **Media…** shortcut. Duplicate rows also show recent activity beneath the name. Lightless supplies currently playing sound paths; playback seen by this manager is remembered in memory for up to 60 seconds. Load-only reports are labeled **Sound loaded**, including PlayerSync's sound-resource timestamp: a load does not prove the sound played. The supported Snowcloak version exposes no per-player audio activity. Companions can be included, and shared sound paths can make attribution ambiguous. There is no recording or audio playback interception.
-- **Preferred sync** always offers Lightless Sync, Snowcloak, and PlayerSync. It overrides the global priority when the selected sync is available for that character; otherwise, the manager falls back to priority. The choice is saved while offline, including before that character has been identified on the selected sync.
-- **Sync management** is an icon button: green **On**, red **Off**. It selects one available sync for each confidently identified character and requests pauses on the alternatives. It starts Off and respects existing external pauses and suspended routes.
-- **Automatic fallback:** if the selected sync stays disconnected for more than five seconds, the next connected, eligible sync for that character takes over, using the preferred sync and priority order. Brief disconnections keep the existing backup pauses. By default, a working fallback remains selected when the original service reconnects until the character leaves Nearby and returns.
-- **Keep fallback sync until player returns** is a saved setting, enabled by default. Turning it off returns to the preferred sync or highest eligible priority as soon as it becomes available. With it on, a fallback remains selected while eligible and appears as **Managed · fallback**. Leaving and returning is detected from the game's player object table, not the sync handler; moving out of view and back also triggers it. This integration does not observe a remote player's exact instance membership. Retained fallback selections last for the current manager session; explicit priority/preference changes, manual Pause/Resume, toggling the setting or management, clearing the cache, or reloading the manager reset them.
-- **Priority arrows** sit to the left of the service entries. Highest first; initially PlayerSync, Lightless Sync, then Snowcloak. Your order and each character's preferred sync are saved across logouts and plugin reloads and survive cache clearing. Online plugin names remain green in every theme.
-- **Connection buttons:** a WiFi button follows each plugin's priority arrows. Green WiFi means online; red WiFi with a slash means offline or unavailable. Clicking a supported green button disconnects that entire sync service for all paired players using its native saved connection pause. Clicking a supported red button resumes the service using its existing server and account setup. Hover for status, operation progress, errors, or an unsupported-control explanation. Unavailable or busy buttons open details. Plugins must already be loaded and configured; connection errors, maintenance, or account problems may prevent reconnection. Saved character pauses and automatic duplicate-selection rules continue to apply after reconnection, including the setting to retain a working fallback. Automatic management applies the usual five-second fallback delay after the service goes offline; turning the manager off or unloading it preserves your chosen service connection state.
-- **Plugin checks:** click the badge beside a sync's name to see its required plugins and optional extras. Red means required plugins need attention; amber means optional extras need attention; the green **Integrations** badge means all checked integrations are ready. Green badges are hidden by default. Gray means some checks are unavailable. Each entry explains what it adds, whether it is missing, disabled, needs an update, or is not ready, and how to resolve it. **Project** opens that plugin's project and documentation, including for ready integrations. **Copy repo URL** copies its custom installation feed; add it in `/xlsettings > Experimental > Custom Plugin Repositories` and save, then use **Find** to search **All Plugins**. Plugins from Dalamud's official repository are labeled and need no extra feed. See [INTEGRATION-PLUGINS.md](INTEGRATION-PLUGINS.md) for the verified links. Connection status remains separate from these plugin checks.
-- **Tabs:** **Sync List** contains the existing search and Nearby / Online / Offline duplicate lists. Nearby opens by default; Online and Offline start collapsed unless you have saved another choice. **Statistics** shows estimated VRAM for each sync's visible paired players and **Total (sum)** in MiB or GiB. It includes all visible pairs and excludes your own character. Missing or pending estimates show **Unavailable** or **partial**; the total sums only available figures and is marked partial when any plugin or player data is missing. Unloaded or disconnected plugins show unavailable statistics. These are character-mod estimates: overlapping syncs and shared resources may be counted more than once, so the sum can differ from actual GPU memory use.
-- **Settings** contains the fallback setting, **Show integration info boxes** (On by default), **Hide green integration info boxes** (On by default), **Delete stale indexed characters after**, and **Clear cache**. Checkbox labels are bold to distinguish them from the descriptions. Both display choices are saved across reloads. Clear cache removes indexed observations, cached duplicate characters, saved manual pause choices, suspended routes, and cached error/retry state. It preserves service priority, preferred sync choices, theme, section expansion choices, and settings. A red alpha-test warning appears below the button. Manager pauses are requested for restoration; pending requests and restoration records are retained until release is confirmed, including after disconnected services reconnect. Nearby duplicates may be indexed again on the next refresh.
-- **Search** filters by character or world.
-- **Theme** chooses among all twelve themes from the supplied ImGui styling. RoseQuartz is the default; the choice is saved. Older saved ForestGreen selections switch to RoseQuartz once on upgrade, while other saved themes are preserved. Styling is scoped to this plugin's window and restored after drawing.
+More detail: [TECHNICAL.md](TECHNICAL.md).
 
-If an older build reset your global priority after a reload, arrange it once after updating. The older build may already have saved the default order over your previous choice.
+## Documentation
 
-Existing pauses are left in place. Manage pauses made in the original sync plugin there. A character's manual pause choice takes precedence over automatic selection. **Needs attention** shows errors in a tooltip; **Retry** retries the saved choice and clears a suspension caused by external changes.
+| File | For | Contents |
+| --- | --- | --- |
+| [FEATURES.md](FEATURES.md) | Everyone | Short feature list. |
+| [SYNC-PLUGIN-COMPARISON.md](SYNC-PLUGIN-COMPARISON.md) | Players | How the three syncs differ, and why the default order is what it is. |
+| [INTEGRATION-PLUGINS.md](INTEGRATION-PLUGINS.md) | Players | Where to get Penumbra, Glamourer, and the optional plugins. |
+| [SYNCSHELLS.md](SYNCSHELLS.md) | Developers, testers | What each sync supports for syncshells, plus a test checklist. |
+| [TECHNICAL.md](TECHNICAL.md) | Developers, IT ops | How pausing, recovery, retries, saving, logging, and performance work. In-game test checklist. |
+| [RELEASING.md](RELEASING.md) | Maintainers | Build, release channels, and CI workflows. |
+| [AGENTS.md](AGENTS.md) | AI agents | Branch rules for this repository. |
 
-Available themes: DarkStyle, ForestGreen, Amethyst, Sapphire, AmberYellow, Dracula, CatppuccinMocha, GruvboxHard, CrimsonVesuvius, RoseQuartz, Cyberpunk, and PaperAndInk.
+## Build from source
 
-With automatic management enabled, a selected service's disconnection starts a five-second grace period. After more than five seconds continuously unavailable, the manager requests restoration of the next eligible route's own pause or manager hold, including Snowcloak holds, while keeping existing backups paused. The timer resets when the service reconnects and uses elapsed time rather than the system clock. Checks normally run once per second, so the fallback request starts on the next check after the grace period expires; the sync plugin must then confirm restoration. Services that are unloaded or whose integration is unavailable are also treated as disconnected. If a character's route becomes unavailable while its service stays connected, the usual selection rules apply without this service-disconnection delay.
-
-Existing manual pauses and suspended routes are preserved during fallback. If no eligible route exists, the manager releases its automatic pauses on reachable routes. Automatic fallback selects among services already connected; service reconnection is requested by clicking a red WiFi button or using the original plugin's controls. It waits for the selected route's pause or manager hold to clear before requesting new pauses on alternatives. After a pause is confirmed, it requests cached appearance data from an eligible remaining visible route; it also attempts this for a restored visible route when the plugin exposes the required method. PlayerSync's `ReapplyCachedData(true)` is the native **Reload last data** action. A second request follows after two seconds if the same route is still eligible and no conflicting operation is pending, to help with late appearance clearing by the paused sync. Changing management or character preferences cancels that follow-up. The native plugin controls whether cached data is available and whether it applies successfully; the manager cannot confirm the final appearance. Explicit changes to the priority, preferred sync, or character pause choice apply without waiting for the disconnection grace period.
-
-## How the integrations work
-
-| Plugin | Pause mechanism |
-| --- | --- |
-| Snowcloak | Local download and application holds using a dedicated `XIV Sync Manager` source, when the installed version provides those methods. |
-| Lightless Sync | Changes the pause flag through the plugin's existing server pair permissions request. |
-| PlayerSync | Changes the pause flag through the plugin's existing server pair permissions request. |
-
-Snowcloak versions exposing editable pair permissions but lacking the local hold contract use server pair pauses instead.
-
-Lightless and PlayerSync pauses can stop syncing in both directions. If the other player uses a manager with a different preferred service, there may be no common active route. Agree on a shared preferred service when using server pauses.
-
-This implementation uses reflection to obtain each loaded plugin's service host, enumerate pairs, and invoke existing operations. It does not read authentication tokens or open its own sync-server connections. User-requested disconnections enable the plugin's native `FullPause` connection flag; reconnections clear it. Both actions update `UserRequestedFullPause` when the plugin exposes it, save through that plugin's server-configuration service, and invoke its asynchronous connection update. Offline reconnection uses the already selected server without requiring a connected account UID. The loaded plugin instance and selected server are checked before sending a request. It does not edit those configuration files directly. These connection controls were inspected in the installed Lightless Sync 3.3.0.0, Snowcloak 4.2.4.0, and PlayerSync/MareSempiterne 1.15.5.7 assemblies; runtime behavior still needs an in-game check. Missing connection controls disable the relevant button action while leaving compatible pair management available. Requests are tracked until completion and state confirmation, with errors surfaced after 20 seconds for disconnects or 30 seconds for reconnects. A still-running request blocks further connection changes to that service until it finishes. Detected pair-integration contract mismatches produce an integration error and disable management for the affected service. An online indicator confirms that enumeration succeeded; it does not verify download suppression or appearance restoration in game.
-
-Plugin checks read the sync's own `IpcManager` availability and, where exposed, its missing/disabled/version status. Penumbra and Glamourer are required in the inspected versions; known optional callers are listed only when that version exposes them. Checks also work while the loaded sync is disconnected. Installed or loaded alone does not mean an integration is ready. Unsupported checks show an unavailable status without interrupting compatible pair or connection management. These diagnostic contracts were inspected in the same installed versions listed above and still need an in-game check. The manager polls once per second, but a sync's own availability checks may refresh less often.
-
-VRAM statistics sum native pair counters for pairs each plugin reports visible. Lightless uses `LastAppliedApproximateEffectiveVRAMBytes` when available, falling back to `LastAppliedApproximateVRAMBytes`. Snowcloak uses the applied counter, falling back to `LastReportedApproximateVRAMBytes`. PlayerSync uses the applied counter. Negative or unreadable values are unavailable rather than zero. A supported, connected plugin with no visible pairs reports zero. These counters and the relevant native display rules were inspected in the same installed versions; runtime behavior still needs an in-game check. Reading statistics does not request new analysis, downloads, or GPU measurements.
-
-Profile checks read PlayerSync's nullable pair/account presence flags, Lightless's existing user-profile cache through its native visibility filter, and Snowcloak's already-cached public or full profiles and public summaries matched to both character identifier and account UID. Snowcloak loading/error placeholders are not treated as confirmed profiles. The manager reads availability; profile contents are displayed by the native viewer with its access handling. Profile buttons invoke the registered native `IdDisplayHandler.OpenProfile(Pair)` for Lightless and PlayerSync, or `UidDisplayHandler.OpenProfile(Pair)` for Snowcloak, preserving native viewer preferences. Before opening, the manager verifies the current loaded plugin, connection scope, and pair instance. Opening errors are displayed separately from sync-management errors and can be retried by clicking again; loading errors after the viewer opens are handled by the original plugin. Profile status and opening failures remain in memory and are checked on the normal refresh cycle. The contracts were inspected in the same installed plugin versions; in-game profile status and viewer behavior still need confirmation.
-
-Media controls use each API's own `IsDisableAnimations` / `IsDisableSounds` / `IsDisableVFX` and corresponding setters, plus `UserSetPairPermissions`. Permission bit values differ between services, so the manager does not copy bit masks. Native request completion and resulting permissions are tracked separately from full-pair pauses; running media requests block conflicting pause changes for that pair. Lightless audio uses the read-only `GetDisplayRuntimeState(false, true)` snapshot with native handler lease management; PlayerSync reads `LastLoadedSoundSinceRedraw`. These contracts were inspected in the installed versions listed above; media persistence, bidirectional behavior, playback attribution, and paused-profile indicators still need an in-game check.
-
-Implementation references in this repository:
-
-- [Sync integrations](src/Integrations/ReflectionSyncAdapter.cs): plugin detection, pair snapshots, local holds, and permission requests.
-- [Plugin checks](src/Integrations/IntegrationDiagnostics.cs): required and optional integration availability from each sync's own services.
-- [VRAM statistics](src/Integrations/VramDiagnostics.cs): native visible-player estimates and partial-data handling.
-- [Profiles](src/Integrations/ProfileIntegration.cs): passive profile indicators, paused states, and native viewer controls.
-- [Audio activity](src/Integrations/AudioDiagnostics.cs): native playback and resource-load snapshots.
-- [Media controls](src/SyncCoordinator.Media.cs): queued native permission changes, restoration tracking, and recent playback history.
-- [Coordinator](src/SyncCoordinator.cs): character identification, duplicate history, pause requests, and restoration.
-- [Selection rules](src/SyncModels.cs): preferred syncs, priority, and fallback selection.
-- [Main window](src/Windows/MainWindow.cs), [settings](src/Windows/SettingsWindow.cs), and [themes](src/ThemeCatalog.cs): current controls and styling.
-
-## Automated checks
-
-Run `dotnet run --project tests/IndexRetention.Tests --configuration Release` to check expiry boundaries, online renewal, migration, persistence, and removal of stale associations without loading the game. Run `dotnet run --project tests/ConfigurationSave.Tests --configuration Release` to check independent save snapshots, background writes, coalescing, failure recovery, and ordering with synchronous restoration saves. Run `dotnet run --project tests/Coordinator.Tests --configuration Release` to check pause-save failures and retries, native reflection dispatch, reload restoration, Snowcloak eligibility, late pause and media recovery, shutdown save failures, and character-view and selection scaling against production coordinator and integration source. Run `python -m unittest discover -s scripts/tests -v` to check release publication, draft source validation, and PR-only master feed updates. Pull request and release workflows run all of these checks.
-
-## Identity and restoration
-
-Pairs are matched to a live player object and identified by character name plus home world. The manager remembers the service-specific character identity observed for that pair and can use that association while the same character remains online out of view. It does not compare service UIDs, aliases, or display names alone to decide that two pairs represent one character. Unidentified characters are never automatically merged.
-
-The duplicate cache is stored in the manager's own Dalamud configuration. Known characters remain listed across logouts, service disconnections, and plugin reloads. Existing verified observations populate the cache when upgrading. If a route identifies a different character, its cached association is updated; a character can disappear from the duplicate list if its remaining cached routes cover fewer than two services. A cached entry alone never authorizes a character pause or character media action on an unidentified route; these actions require a live verified association, a matching service character identifier, or an existing manager restoration record. The explicit global media menu targets native pair accounts directly and does not require character matching.
-
-**Delete stale indexed characters after** offers **None (Does not delete index data)**, **7 days**, **30 days** (default), **60 days**, **90 days**, **180 days**, and **1 year** (a calendar year). Existing saved retention choices, including None, are preserved; configurations without a saved choice use 30 days. Each indexed character has a saved UTC tracking-start timestamp and last-seen-online timestamp. Any associated sync reporting `IsOnline` renews the character's activity, including while out of view or in another location. Nearby presence, visibility, offline observations, and profile checks alone do not renew it. Tracking continues with None selected, so enabling expiry later uses the accumulated history. Existing entries without history start tracking when this update first runs; their last-online time stays unknown until a sync reports them online.
-
-Expiry checks run once per minute while the manager is running, after refreshing online activity. Entries expire only after the selected period has been exceeded; time while the game is closed also counts. Deletion removes both the duplicate entry and all of its cached character associations, including single-service observations, so rebuilding the cache cannot resurrect stale data. With expiry enabled, new associations require the sync to report Online; Nearby alone cannot recreate an expired entry. Expiry preserves priorities, preferred syncs, and saved manual pause choices. Manager-created pauses are requested for restoration, and their records remain until restoration is confirmed. Online transitions and index changes queue a background save immediately; continuously online timestamps queue saves once per minute. Pending routine saves combine into the newest complete snapshot. Clean plugin shutdown saves current activity and waits for the background writer. An abrupt termination can lose recent tracking that has not finished saving, including up to a minute of continuously online activity.
-
-Character pause choices and preferred syncs are stored by character name plus home world. Legacy individual choices and restoration records are scoped to the service, server URI, local account UID, and remote pair UID. The manager saves a restoration record before every pause attempt, including retries, and waits for the plugin's resulting state to confirm it. A failed initial save removes the unsent in-memory record, and no native pause is sent until persistence succeeds. Operation errors are logged and appear under **Needs attention** when the affected pair is associated with a listed duplicate character. Records for missing pairs appear in the saved-pause reconnection count.
-
-Failed pause or restoration operations are retried automatically up to three times after the initial attempt, waiting 30 seconds between attempts. The row shows **Retrying…** during this period. After the retries fail, it shows **Needs attention**, and a Dalamud warning asks you to review `/syncmanager`. **Retry** starts a fresh attempt and clears a route's suspension. A request that is still running cannot safely be retried: it blocks further changes to that pair and reports attention when its deadline passes. Changes detected in the original sync plugin suspend the route and need manual review rather than automatic retries, preserving external choices. Only the pause itself counts: sound, VFX, animation or pause-reason edits made in the sync plugin while a route stays paused are adopted, and a later resume flips only the pause bit.
-
-**Settings → Behaviour → Control level** chooses how XSM reacts to changes made in the sync plugins:
-
-- **Interface** (default): XSM sends pause and resume requests. If a route XSM paused is resumed in its own plugin, XSM suspends automatic changes for that pair until **Retry**.
-- **Orchestrator**: XSM's decision wins for characters on more than one sync. A route resumed in its plugin is paused again, and a selected route paused in its plugin is resumed (the fallback stays active until it is). Switching to Orchestrator clears existing suspensions. Characters on a single sync are never touched.
-
-Notifications are rate-limited when several pairs fail together. Restoration records and choices persist across reloads; errors and retry counts are held in memory, so a reload can start a new retry cycle. Explicit media and service-connection errors remain separate and are not automatically retried.
-
-Turning automatic management off keeps existing pauses in place and stops automatic pause/resume decisions. Resume releases a character’s retained manager pauses, and turning management back on reapplies the saved priority and preferences. Explicit Resume, cache clearing, and recovery requests already in progress still finish while management is off. Stale-index expiry removes character data without resuming retained pauses while off; their ownership records remain available for later cleanup.
-
-Disabling or updating the manager leaves its pauses in place by default. Requests already sent can still finish, and sync plugins can independently change their own permissions or clear their local holds when they reload. **Settings → Behaviour → Resume all paused syncs when XSM is disabled or updated** opts into releasing manager-held Snowcloak holds and restoring manager-owned server pauses on unload. With cleanup enabled, local holds can be released even if a configuration save fails, while server restoration still requires a successful save before dispatch. On reload the manager keeps ownership records, resumes explicit restorations and interrupted cycles, and reapplies the current rules if automatic management is on.
-
-The expected result of each server pause is saved before sending. Failed, canceled, or unconfirmed requests retain separate recovery history, including distinct identical retries. Resume can finish without discarding that history; a later matching paused result can recover ownership and request restoration. Requests interrupted by reload are also retained. Matching requires the exact permissions, pause reason, service, server, local account, and remote pair. History survives cache clearing and stale-index expiry, and each recognized result consumes one record. Unmatched uncertain history has no automatic expiry because a deadline cannot prove a request was never applied. An external pause with the same full fingerprint and reason remains indistinguishable from an expected late result.
-
-For automatic and full-pair server pause requests, only the pause flag is changed; other permissions are preserved. Explicit media requests change the selected media flag and, where available, Sticky. If a media change is requested while the manager owns a server pause, both the current and original restoration fingerprints are tracked so releasing that pause retains the media choice. Pending alternatives are saved before sending and reconciled after confirmation or reload. When a media request expires without confirmation, its expected response is retained separately in local configuration. Ordinary Resume can finish while that history survives; a later matching callback updates or recovers ownership and can release the manager pause while preserving the media choice. These recovery records survive cache clearing, stale-index expiry, and reload, and are removed when their matching result is reconciled. A changed pause reason is not claimed as a manager response. If those permissions or pause reasons change in the original plugin, the manager relinquishes ownership and suspends further changes for that pair until **Retry** or a new explicit Pause choice. Snowcloak's local holds are released using only the manager's dedicated source, preserving holds from other sources. Snowcloak's native effective permission pauses, including direct and syncshell restrictions, remain ineligible even when a manager local hold also exists. A second manual pause that leaves exactly the same permission value and reason is not distinguishable from the manager's own server pause; fully independent pause ownership would require support from the sync plugin maintainers.
-
-Duplicate detection is normally polled once per second; a changed choice can request an earlier refresh. During normal operation, at most eight combined pause/restoration and media operations await confirmation at a time. Global media batches are queued within that limit; media failures are not automatically retried. Shutdown cleanup can exceed that limit. Initial or already running downloads may occur before suppression. This plugin does not deduplicate files across caches or guarantee that no duplicate bytes are transferred.
-
-## Framework update performance
-
-Sync refreshes start about once per second and spread pair reads and management steps across framework frames, targeting a 2 ms work budget per frame with at most 32 steps. A completed pair list replaces the previous list after all services have been read; changing settings or clearing the cache cancels the current refresh and starts a new one. Large pair lists can take longer to refresh. Game objects and native sync-plugin calls stay on the framework thread.
-
-Automatic selection groups existing backup pauses by character once per pass, so preserving one character’s backups does not scan every other character’s pauses.
-
-The character view groups pairs once per snapshot or relevant configuration change and is reused between draws. Search and section lists are also cached. Table rows preserve individual heights for audio and Retry, while controls outside the visible window are skipped.
-
-Reflection member and method lookups are cached by runtime type, including missing members, and permission contracts are validated once per type for each loaded sync instance. Duplicate history is rebuilt when character observations change rather than on every refresh. These changes reduce repeated reflection work and the single-frame bursts that can cause microstutters.
-
-Routine character-index and online-history writes use an independent configuration snapshot and a single background writer. This moves Dalamud's synchronous serialization/file-write wait off the framework thread for those updates. All saves are ordered so an older snapshot cannot overwrite a newer persisted restoration record. Saves needed before native pause or media requests remain synchronous. Configuration copying and native sync calls still run on the framework thread, and the update skips a frame if cleanup holds its coordination lock.
-
-The budget is cooperative: an individual native call, diagnostics pass, snapshot copy, or mandatory synchronous save can exceed it. In-game verification is still needed. After updating the plugin, compare movement in the same busy area with the manager enabled and disabled, and check the Dalamud log for new `XivSyncManager.SyncCoordinator::Update` hitch warnings.
-
-## Logging and hitch diagnosis
-
-The manager uses Dalamud's `IPluginLog`, which supplies the normal timestamp, severity, and `[XivSyncManager]` plugin prefix. Information messages cover load/unload, connection changes, and explicit management actions. Warnings report integration or operation failures; refresh exceptions use Error. Normal pair polling does not produce an Information message for each player or frame.
-
-`[Performance]` warnings report updates or configuration writes taking at least 10 ms, limited to one warning per 30 seconds for each diagnostic source. Update warnings include the longest completed refresh step, its duration, step count, pair/index counts, allocations on the current thread, and GC collection counts during the interval. Save warnings distinguish background writes from synchronous writes and include serialization and the file-write wait. A slow background write alone is not a framework-thread hitch. GC counts indicate overlap with collections elsewhere in the process and do not identify which plugin caused them.
-
-Dalamud's `[HITCH] Long XivSyncManager.SyncCoordinator::Update ... > 50ms` warning means the entire update callback exceeded its 50 ms threshold. The observed 61.892 ms event predates these step timings, so the existing log cannot identify its exact slow operation. Synchronous index saves were a confirmed blocking path in that callback and are now queued in the background. Future `[Performance]` entries help distinguish native reads, character association, pause requests, and mandatory saves when investigating another hitch.
-
-## Building and loading
-
-Requirements: .NET 10 SDK, Dalamud API 15 development assemblies, and XIVLauncher. The Dalamud SDK uses XIVLauncher's default development directory; set `DALAMUD_HOME` to select a different directory.
+You need the .NET 10 SDK and Dalamud API 15 dev files (from XIVLauncher, or set `DALAMUD_HOME`).
 
 ```sh
 dotnet build XivSyncManager.slnx -c Release
 ```
 
-The DLL is `src/bin/x64/Release/XivSyncManager.dll`. Keep the generated `XivSyncManager.json` beside it. Load it using Dalamud's [development plugin workflow](https://github.com/goatcorp/SamplePlugin#activating-in-game):
-
-1. Open `/xlsettings`, select **Experimental**, and add the DLL path under **Dev Plugin Locations**.
-2. Open `/xlplugins`, select **Dev Tools > Installed Dev Plugins**, and enable **XIV Sync Manager (Alpha)**.
-3. Open `/syncmanager` and confirm the installed services show a connected integration.
-4. Exercise a character pause and resume before enabling automatic management.
-
-## Installed version folders
-
-Dalamud installs each plugin version in its own folder under `installedPlugins/XivSyncManager`. Its plugin manager removes older versions at startup, before loading plugins. Updating several times during the same game session can leave old folders until the next restart. If they remain after restarting, check the Dalamud log for `Could not clean up` errors.
-
-## Publishing releases
-
-The [master workflow](.github/workflows/release-master.yml) and [dev workflow](.github/workflows/release-dev.yml) publish each project version once per channel. Ordinary code and documentation commits do not publish releases. Release-tooling changes and manual runs can check or repair a channel, but cannot republish an already published version. Only the matching `dev` or `master` branch can publish; manual runs on other branches are skipped.
-
-1. On the branch you want to release, increase `<Version>` in [src/XivSyncManager.csproj](src/XivSyncManager.csproj), for example from `0.0.1.0` to `0.0.2.0`. Use four numeric components and keep each channel's versions increasing.
-2. Commit and push development changes to `dev` or a dedicated working branch. Changes targeting `master` must go through a pull request and human review. Agents must not push directly to `master` or merge into it. The matching release workflow builds and validates the Dalamud package after the branch version changes.
-3. After publishing **latest.zip**, the dev workflow commits the generated `xivsyncmanager.json` to `dev`. For master, the workflow pushes a separate `release/master-feed-VERSION` branch and opens or reuses an installer-feed PR. A human reviews and merges that PR; the workflow never merges it. Dalamud sees the new master version after that feed PR is merged. Do not manually update the feed before the package is published.
-
-Regular releases use tags such as **v0.0.2.0**; development prereleases use **dev-v0.0.2.0**. Each has a version-specific download URL. The generated feed takes its metadata and version from the packaged plugin manifest and its `LastUpdate` from the actual GitHub release time. The first workflow installation publishes the current version if that channel has no release yet, so the initial feeds become downloadable without a separate version bump.
-
-To propose a development build for promotion, open a pull request from `dev` to `master` and leave it for human review, approval, and merging. See [repository instructions](AGENTS.md) for the persistent branch policy. A version already published on `dev` can also be released on `master` because their tags are separate. A merge that leaves the master version unchanged does not create another release.
-
-If publishing fails, rerun the failed workflow from GitHub Actions. Draft releases can be resumed from their original source commit; a feed update that failed after publication can be repaired without replacing the release. The release plan also repairs a feed with an incorrect plugin identity, API level, visibility, or testing-only flag. The workflows request `contents: write` and `pull-requests: write` through the repository's `GITHUB_TOKEN`; no personal access token is needed. Enable **Allow GitHub Actions to create and approve pull requests** in the repository's Actions workflow permissions for automated master-feed PR creation; this workflow creates PRs but never approves or merges them. Organization policy must permit that setting. GitHub does not trigger PR workflows for PRs created with `GITHUB_TOKEN`, so those feed-only PRs rely on the completed release checks and human review; any required separate PR checks need a maintainer-triggered run or an appropriately configured GitHub App token. Direct bot commits to `dev` remain permitted. Reruns reuse the master feed branch and its open PR without force-pushing or losing human commits; if the branch exists but its PR was never created, a rerun attempts to open the PR. Tagless drafts must target the exact original source commit; drafts pointing to a branch or another commit are rejected before asset upload. The feed commit itself does not trigger another release.
-
-## In-game verification still required
-
-Verify row heights and scrolling with recent audio, Retry controls, all three sections expanded, search filtering, and an open Media popup. Confirm a native Snowcloak pause on either side selects a usable alternative instead of trying to undo it with a local hold.
-
-Confirm orange PlayerSync profiles for pauses on either side, and the return of the normal profile state after resuming. Check animation/sound/VFX controls per character, per service, and globally, including mixed states, the other player's restrictions, paused backup routes, syncshell-only pairs, reloads, disconnected services, request failures, and pending cache clearing. Media choices should survive releasing manager pauses. Compare Lightless playback and PlayerSync load-only labels with their native UI; shared sound paths and companion sounds need particular attention.
-
-Click each service's green WiFi button and confirm the entire service disconnects, stays disconnected through automatic retries, and turns red with a slash. Click its red button and confirm it reconnects using the existing server/account setup and turns green after connection succeeds. Check pending/error tooltips, repeated clicks, five-second fallback, manual character pauses, unavailable plugins, maintenance/authentication failures, and both fallback-setting choices after reconnection. Also check unloading the manager while a connection request is running.
-
-Check a character shared by two or all three services, switching the preferred sync and priority arrows, disconnecting that service for less than and more than five seconds, pre-existing manual pauses, changing permissions in the original plugin, unloading/reloading the manager, and reconnecting after an interrupted pause. Check that PlayerSync's appearance remains applied after a Lightless pause, including when Lightless clears data late; also test missing cached data, changed priorities, and a player leaving view during the delayed reapply. Simulate failed requests and verify three automatic retries, a notification on exhaustion, manual Retry, and preservation of external changes. Confirm that turning management Off retains paused backups across refreshes and reconnection, explicit Resume releases them, and turning it On applies the saved rules again. Confirm that a brief outage keeps backups paused and a longer outage resumes the next eligible sync (including a manager-held Snowcloak route). With the fallback setting on, confirm service reconnection keeps the working fallback and a character leaving Nearby and returning restores the preferred sync or priority order; with it off, confirm service reconnection immediately reapplies preference/priority. Confirm that cached characters move between Nearby, Online, and Offline, Offline initially starts collapsed, section choices survive count changes and reloads, offline Pause/Resume choices survive reloads, all twelve themes draw correctly, and other plugin windows retain their own styling. Check the red/green management button, settings gear, cache clearing with pauses pending or disconnected, and priority/preferred-sync persistence after clearing and reloading. Confirm both the network transfer behavior and the remaining character appearance.
+The plugin lands in `src/bin/x64/Release/`. See [RELEASING.md](RELEASING.md) for loading a dev build and running the tests.
 
 ## License
 
-The repository's [LICENSE.md](LICENSE.md) contains the GNU Affero General Public License, version 3. See the [AI Declaration](AI-DECLARATION.md) for how AI tools may contribute to development. Any submission to Dalamud's official repository must follow its [AI usage policy](https://dalamud.dev/plugin-publishing/ai-policy).
+[GNU AGPL v3](LICENSE.md). Any submission to Dalamud's official repository must follow its [AI usage policy](https://dalamud.dev/plugin-publishing/ai-policy).
