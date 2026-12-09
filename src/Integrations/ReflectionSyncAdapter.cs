@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -254,12 +255,37 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
                                        || Reasons(pair, "AutoPauseReasons").Count != 0),
             ManagerHeld = canHold && (applicationReasons.Contains(HoldSource) || downloadReasons.Contains(HoldSource)),
             ManagerFullyHeld = canHold && applicationReasons.Contains(HoldSource) && downloadReasons.Contains(HoldSource),
+            DirectPair = IsDirectPair(pair),
+            PreferredPermissions = own != null && IsSticky(own),
             ZoneSyncOnly = Provider == SyncProvider.PlayerSync && ReflectionAccess.Boolean(ReflectionAccess.Read(pair, "IsZoneSyncOnlyPair")),
             Permissions = permissions, PauseReason = GetPauseReason(pair), Pair = pair, Adapter = this,
             Profile = profiles?.Read(pair, user, ownPaused, otherPaused) ?? new(ProfileAvailability.Unknown, "Profile checks are unavailable."),
             Media = ReadMedia(own, other),
             Audio = AudioDiagnostics.Read(pair, Provider),
         };
+    }
+
+    private static bool IsDirectPair(object pair)
+    {
+        if (ReflectionAccess.Read(pair, "IsDirectlyPaired") is bool direct) return direct;
+        var status = ReflectionAccess.Read(pair, "IndividualPairStatus")
+            ?? ReflectionAccess.Read(ReflectionAccess.Read(pair, "UserPair"), "IndividualPairStatus");
+        return status != null && ReflectionAccess.Text(status) is { Length: > 0 } text && text != "None";
+    }
+
+    private static readonly ConcurrentDictionary<Type, MethodInfo?> StickyReaders = new();
+
+    private static bool IsSticky(object permissions)
+    {
+        try
+        {
+            var reader = StickyReaders.GetOrAdd(permissions.GetType(), static type => type.Assembly.GetTypes()
+                .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static))
+                .FirstOrDefault(m => m.Name == "IsSticky" && m.ReturnType == typeof(bool)
+                    && m.GetParameters() is [var arg] && arg.ParameterType == type));
+            return reader?.Invoke(null, [permissions]) is true;
+        }
+        catch (Exception) { return false; }
     }
 
     private static List<string> Reasons(object pair, string name) =>
@@ -361,6 +387,9 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
 
     internal string PausedPermissionsFrom(PairSnapshot pair, string fingerprint) => Fingerprint(ChangePaused(
         Enum.ToObject(GetOwnPermissions(pair).GetType(), ulong.Parse(fingerprint, CultureInfo.InvariantCulture)), true));
+
+    internal string UnpausedPermissionsFrom(PairSnapshot pair, string fingerprint) => Fingerprint(ChangePaused(
+        Enum.ToObject(GetOwnPermissions(pair).GetType(), ulong.Parse(fingerprint, CultureInfo.InvariantCulture)), false));
 
     internal Task SetMedia(PairSnapshot pair, MediaKind kind, bool disabled)
     {

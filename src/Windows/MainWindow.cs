@@ -170,8 +170,8 @@ public sealed partial class MainWindow : Window, IDisposable
 
         using var child = ImRaii.Child("DuplicateCharacters", Vector2.Zero, false);
         if (!child.Success) return;
-        DrawList("Nearby", nearbyCharacters, defaultOpen: true);
-        DrawList("Online", onlineCharacters, defaultOpen: false);
+        DrawGroupedList("Nearby", nearbyCharacters, defaultOpen: true);
+        DrawGroupedList("Online", onlineCharacters, defaultOpen: false);
         DrawList("Offline", offlineCharacters, defaultOpen: false);
         if (characters.Count == 0)
             ImGui.TextWrapped("No paired users are currently available. Connect a sync plugin to read its Nearby, Online and Offline users.");
@@ -416,24 +416,61 @@ public sealed partial class MainWindow : Window, IDisposable
     private static float CharacterPauseWidth => ImGui.GetFontSize() + ImGui.GetStyle().ItemInnerSpacing.X
         + 2 * ImGui.GetStyle().FramePadding.X + MathF.Max(ImGui.CalcTextSize("Pause all").X, ImGui.CalcTextSize("Resume").X);
 
-    private void DrawList(string name, IReadOnlyList<DuplicateCharacter> characters, bool defaultOpen)
+    private void DrawGroupedList(string name, IReadOnlyList<DuplicateCharacter> characters, bool defaultOpen)
     {
-        var expanded = plugin.Configuration.SectionExpanded.GetValueOrDefault(name, defaultOpen);
-        // Configuration is authoritative across reloads; the header can still toggle on this frame.
-        ImGui.SetNextItemOpen(expanded, ImGuiCond.Always);
-        var open = ImGui.CollapsingHeader($"{name} ({characters.Count})###{name}");
-        if (open != expanded)
-        {
-            plugin.Configuration.SectionExpanded[name] = open;
-            plugin.Configuration.Save();
-        }
-        if (!open) return;
+        if (!DrawSectionHeader(name, $"{name} ({characters.Count})", defaultOpen, nested: false)) return;
         if (characters.Count == 0)
         {
             ImGui.TextDisabled($"No {name.ToLowerInvariant()} users.");
             return;
         }
         using var id = ImRaii.PushId(name);
+        using var indent = ImRaii.PushIndent();
+        var priority = characters.Where(c => c.Priority).ToArray();
+        var others = characters.Where(c => !c.Priority).ToArray();
+        if (DrawSectionHeader($"{name}/Priority", $"Direct pairs & preferred permissions ({priority.Length})", true, nested: true))
+        {
+            if (priority.Length == 0) ImGui.TextDisabled("None.");
+            else { using var sub = ImRaii.PushId("priority"); DrawTable(priority); }
+        }
+        Tooltip("Players you're directly paired with, or have preferred (sticky) permissions set for, on any sync.");
+        if (DrawSectionHeader($"{name}/Other", $"Other players ({others.Length})", true, nested: true))
+        {
+            if (others.Length == 0) ImGui.TextDisabled("None.");
+            else { using var sub = ImRaii.PushId("other"); DrawTable(others); }
+        }
+    }
+
+    private bool DrawSectionHeader(string key, string label, bool defaultOpen, bool nested)
+    {
+        var expanded = plugin.Configuration.SectionExpanded.GetValueOrDefault(key, defaultOpen);
+        ImGui.SetNextItemOpen(expanded, ImGuiCond.Always);
+        var open = nested
+            ? ImGui.TreeNodeEx($"{label}###{key}", ImGuiTreeNodeFlags.NoTreePushOnOpen | ImGuiTreeNodeFlags.SpanAvailWidth | ImGuiTreeNodeFlags.Framed)
+            : ImGui.CollapsingHeader($"{label}###{key}");
+        if (open != expanded)
+        {
+            plugin.Configuration.SectionExpanded[key] = open;
+            plugin.Configuration.Save();
+        }
+        return open;
+    }
+
+    private void DrawList(string name, IReadOnlyList<DuplicateCharacter> characters, bool defaultOpen)
+    {
+        // Configuration is authoritative across reloads; the header can still toggle on this frame.
+        if (!DrawSectionHeader(name, $"{name} ({characters.Count})", defaultOpen, nested: false)) return;
+        if (characters.Count == 0)
+        {
+            ImGui.TextDisabled($"No {name.ToLowerInvariant()} users.");
+            return;
+        }
+        using var id = ImRaii.PushId(name);
+        DrawTable(characters);
+    }
+
+    private void DrawTable(IReadOnlyList<DuplicateCharacter> characters)
+    {
         var style = ImGui.GetStyle();
         var frame = ImGui.GetFrameHeight();
         var scale = ImGuiHelpers.GlobalScale;

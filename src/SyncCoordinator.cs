@@ -225,6 +225,15 @@ public sealed partial class SyncCoordinator
         automaticPauses = duplicatePolicy.GetAutomaticPauses(Pairs.Where(p => !p.ZoneSyncOnly).ToArray(), configuration, Providers, visibleCharacters);
         yield return "Select automatic pauses";
 
+        if (configuration.AutomaticManagement && configuration.ControlMode == SyncControlMode.Orchestrator)
+            foreach (var key in duplicatePolicy.ForeignPausesToResume)
+                if (Pairs.FirstOrDefault(p => p.Key == key) is { } foreign && !operations.ContainsKey(key)
+                    && !connectionOperations.ContainsKey(foreign.Provider))
+                {
+                    try { AdoptForeignPause(foreign); }
+                    catch (Exception exception) { RecordError(key, exception); }
+                }
+
         // Restore the selected fallback before requesting new pauses on its alternatives.
         foreach (var pair in Pairs)
         {
@@ -477,6 +486,35 @@ public sealed partial class SyncCoordinator
                 continue;
             }
             if (!owned.Confirmed && pair.Permissions == owned.OriginalPermissions && pair.PauseReason == owned.OriginalPauseReason) continue;
+            if (owned.Confirmed && owned.PendingShellPauseReason == null && pair.Permissions.Length > 0)
+            {
+                // The fingerprint covers every permission bit. Sound/VFX/animation or reason edits
+                // made in the plugin while the pause bit is unchanged are not a pause conflict:
+                // adopt them so restoration flips only the pause bit.
+                if (pair.OwnPaused && !owned.RestoreRequested)
+                {
+                    AdoptPermissionBaseline(pair, owned);
+                    continue;
+                }
+                if (!pair.OwnPaused && owned.RestoreRequested)
+                {
+                    // Someone else already resumed it; the restoration is satisfied.
+                    configuration.OwnedPauses.Remove(pair.Key);
+                    ClearRetryState(pair.Key);
+                    LogAction(pair.Key, "Resume", "Resumed in the sync plugin", pair.PlayerName);
+                    configuration.Save();
+                    continue;
+                }
+            }
+            if (configuration.ControlMode == SyncControlMode.Orchestrator && !pair.OwnPaused)
+            {
+                // XSM's decision wins: forget the stale record so the next pass pauses again.
+                configuration.OwnedPauses.Remove(pair.Key);
+                ClearRetryState(pair.Key);
+                LogAction(pair.Key, "External change", "Resumed in plugin; reasserting pause", pair.PlayerName);
+                configuration.Save();
+                continue;
+            }
 
             // Never overwrite permission or pause-reason changes made in the other plugin.
             configuration.OwnedPauses.Remove(pair.Key);
@@ -488,6 +526,37 @@ public sealed partial class SyncCoordinator
             Plugin.NotifyAttention();
         }
         yield return "Observe external permission changes";
+    }
+
+    private void AdoptPermissionBaseline(PairSnapshot pair, OwnedPause owned)
+    {
+        if (pair.Permissions == owned.PausedPermissions && pair.PauseReason == owned.OriginalPauseReason) return;
+        try
+        {
+            owned.OriginalPermissions = pair.Adapter.UnpausedPermissionsFrom(pair, pair.Permissions);
+            owned.PausedPermissions = pair.Permissions;
+            owned.OriginalPauseReason = pair.PauseReason;
+            ClearRetryState(pair.Key);
+            LogAction(pair.Key, "External change", "Adopted non-pause permission change", pair.PlayerName);
+            configuration.Save();
+        }
+        catch (Exception exception) { RecordError(pair.Key, exception); }
+    }
+
+    // Orchestrator: a selected route paused in its own plugin is claimed and resumed by XSM.
+    private void AdoptForeignPause(PairSnapshot pair)
+    {
+        if (configuration.OwnedPauses.ContainsKey(pair.Key) || !pair.OwnPaused || pair.Adapter.LocalHolds
+            || pair.Permissions.Length == 0 || pair.CharacterIdentity == null) return;
+        configuration.OwnedPauses[pair.Key] = new()
+        {
+            CharacterIdentity = pair.CharacterIdentity,
+            OriginalPermissions = pair.Adapter.UnpausedPermissionsFrom(pair, pair.Permissions),
+            PausedPermissions = pair.Permissions, OriginalPauseReason = pair.PauseReason,
+            Confirmed = true, RestoreRequested = true,
+        };
+        LogAction(pair.Key, "External change", "Paused in plugin; orchestrator resuming", pair.PlayerName);
+        configuration.Save();
     }
 
     private bool CanStart(PairSnapshot pair, bool paused)
@@ -875,6 +944,23 @@ public sealed partial class SyncCoordinator
         pendingReapplications.Clear();
         Plugin.Log.Info("[Management] Automatic management {State}.", enabled ? "enabled" : "disabled");
         configuration.AutomaticManagement = enabled;
+        duplicatePolicy.ResetSelections();
+        configuration.Save();
+        RefreshSoon();
+    }
+
+    public void SetControlMode(SyncControlMode mode)
+    {
+        if (configuration.ControlMode == mode) return;
+        pendingReapplications.Clear();
+        configuration.ControlMode = mode;
+        Plugin.Log.Info("[Management] Control mode set to {Mode}.", mode);
+        if (mode == SyncControlMode.Orchestrator)
+        {
+            // Orchestrator does not step back for plugin-side edits; hand suspended pairs back.
+            foreach (var key in configuration.AutomaticExceptions) { errors.Remove(key); ClearRetryState(key); }
+            configuration.AutomaticExceptions.Clear();
+        }
         duplicatePolicy.ResetSelections();
         configuration.Save();
         RefreshSoon();

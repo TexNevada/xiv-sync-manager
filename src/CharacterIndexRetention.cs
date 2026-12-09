@@ -7,6 +7,10 @@ namespace XivSyncManager;
 // Values are persisted in configuration; keep existing choices stable when adding options.
 public enum IndexRetention { None = 0, Days30 = 1, Days60 = 2, Days90 = 3, Days180 = 4, OneYear = 5, Days7 = 6 }
 
+// Interface: send requests, step back when a sync plugin changes a pause XSM applied.
+// Orchestrator: XSM's decision wins; external pause flips on managed duplicates are reverted.
+public enum SyncControlMode { Interface = 0, Orchestrator = 1 }
+
 public sealed class IndexedCharacterActivity
 {
     internal IndexedCharacterActivity Copy() => (IndexedCharacterActivity)MemberwiseClone();
