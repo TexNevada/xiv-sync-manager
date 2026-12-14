@@ -36,10 +36,10 @@ internal static class SelectionChecks
             var policy = new DuplicatePolicy();
             var statuses = new[] { primary.Adapter.Status, backup.Adapter.Status };
             var visible = new HashSet<string>();
-            for (var warmup = 0; warmup < 5; warmup++) _ = policy.GetAutomaticPauses(pairs, state, statuses, visible);
+            for (var warmup = 0; warmup < 200; warmup++) _ = policy.GetAutomaticPauses(pairs, state, statuses, visible);
             var allocated = GC.GetAllocatedBytesForCurrentThread();
             var started = Stopwatch.GetTimestamp();
-            const int samples = 10;
+            const int samples = 100;
             HashSet<string>? decision = null;
             for (var sample = 0; sample < samples; sample++) decision = policy.GetAutomaticPauses(pairs, state, statuses, visible);
             var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds / samples;
@@ -47,7 +47,7 @@ internal static class SelectionChecks
             measurements.Add((count, bytes, elapsed));
             assert(decision!.Count == count && decision.All(k => k.StartsWith("Snowcloak|", StringComparison.Ordinal)),
                 "Settled large-list selection preserves every backup pause");
-            assert(bytes < count * 4000L, "Selection allocation stays bounded per character rather than per global pause");
+            assert(bytes < count * 200L, "Steady-state selection reuses its buffers and only allocates the result set");
 
             // The same lookup must preserve old backups while a new winner is being restored.
             state.Priority = [SyncProvider.Snowcloak, SyncProvider.PlayerSync, SyncProvider.Lightless];
