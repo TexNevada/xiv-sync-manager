@@ -166,11 +166,12 @@ internal sealed class DuplicatePolicy
         IReadOnlyList<PairSnapshot> pairs, Configuration configuration,
         IReadOnlyList<ProviderStatus> providers, IReadOnlySet<string> visibleCharacters)
     {
-        var desired = new HashSet<string>(StringComparer.Ordinal);
+        var desired = new HashSet<string>(previousPauses.Count, StringComparer.Ordinal);
         var now = Stopwatch.GetTimestamp();
-        var connected = providers.Where(p => p.Connected).Select(p => p.Provider).ToHashSet();
+        connected.Clear();
         foreach (var provider in providers)
         {
+            if (provider.Connected) connected.Add(provider.Provider);
             if (provider.Connected) disconnectedSince.Remove(provider.Provider);
             else disconnectedSince.TryAdd(provider.Provider, now);
         }
@@ -201,16 +202,28 @@ internal sealed class DuplicatePolicy
 
         // Index settled backup pauses once. A character must not scan every other
         // character's pauses, or allocate a provider prefix for every global key.
-        var previousByCharacter = previousPauses.Where(key => configuration.OwnedPauses.TryGetValue(key, out var owned)
-                && !owned.RestoreRequested && !configuration.ManualPauses.Contains(key)
-                && !configuration.AutomaticExceptions.Contains(key))
-            .ToLookup(key => configuration.OwnedPauses[key].CharacterIdentity, StringComparer.Ordinal);
-        var groups = pairs.Where(p => p.CharacterIdentity != null)
-            .GroupBy(p => p.CharacterIdentity!, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
-        foreach (var identity in groups.Keys.Concat(selectedProviders.Keys).Distinct(StringComparer.Ordinal).ToArray())
+        // Buffers are reused across passes so steady-state selection does not allocate per character.
+        RecycleBuckets(previousByCharacter);
+        foreach (var key in previousPauses)
         {
-            var group = groups.GetValueOrDefault(identity) ?? [];
+            if (!configuration.OwnedPauses.TryGetValue(key, out var owned) || owned.RestoreRequested
+                || configuration.ManualPauses.Contains(key) || configuration.AutomaticExceptions.Contains(key)) continue;
+            Bucket(previousByCharacter, owned.CharacterIdentity).Add(key);
+        }
+        RecycleBuckets(groups);
+        for (var index = 0; index < pairs.Count; index++)
+        {
+            var pair = pairs[index];
+            if (pair.CharacterIdentity != null) Bucket(groups, pair.CharacterIdentity).Add(pair);
+        }
+        identities.Clear();
+        identitySet.Clear();
+        foreach (var identity in groups.Keys) if (identitySet.Add(identity)) identities.Add(identity);
+        foreach (var identity in selectedProviders.Keys) if (identitySet.Add(identity)) identities.Add(identity);
+
+        foreach (var identity in identities)
+        {
+            IReadOnlyList<PairSnapshot> group = groups.TryGetValue(identity, out var grouped) ? grouped : EmptyGroup;
             if (configuration.CharacterPauses.Contains(identity))
             {
                 ForgetSelection(identity);
@@ -218,7 +231,14 @@ internal sealed class DuplicatePolicy
             }
 
             // A user-requested cycle is temporary, not a reason to activate a backup.
-            if (group.Any(p => p.Adapter.Connected && configuration.OwnedPauses.GetValueOrDefault(p.Key)?.NativeCycle == true))
+            var cycling = false;
+            foreach (var pair in group)
+                if (pair.Adapter.Connected && configuration.OwnedPauses.GetValueOrDefault(pair.Key)?.NativeCycle == true)
+                {
+                    cycling = true;
+                    break;
+                }
+            if (cycling)
             {
                 foreach (var pair in group)
                     if (configuration.OwnedPauses.GetValueOrDefault(pair.Key) is { NativeCycle: false, RestoreRequested: false })
@@ -238,13 +258,29 @@ internal sealed class DuplicatePolicy
                 continue;
             }
 
-            var orchestrate = configuration.ControlMode == SyncControlMode.Orchestrator && group.Length > 1;
-            var candidates = group.Where(p => p.Adapter.Connected && !p.OtherPaused && !p.ExternalHold
-                && !configuration.IsManuallyPaused(p)
-                && !configuration.AutomaticExceptions.Contains(p.Key)
-                && (p.Online || p.Visible || (visibleCharacters.Contains(identity) && IsRestorable(p)))
-                && (!p.OwnPaused || !p.Adapter.LocalHolds && (orchestrate || IsRestorable(p)))).ToList();
-            if (candidates.Count == 0)
+            var orchestrate = configuration.ControlMode == SyncControlMode.Orchestrator && group.Count > 1;
+            var hasPreference = configuration.PreferredProviders.TryGetValue(identity, out var preferred);
+            var keepCurrent = configuration.KeepFallbackUntilReentry && pinnedFallbacks.Contains(identity) && hasSelection;
+            PairSnapshot? winner = null;
+            var winnerRank = 0;
+            foreach (var p in group)
+            {
+                if (!(p.Adapter.Connected && !p.OtherPaused && !p.ExternalHold
+                    && !configuration.IsManuallyPaused(p)
+                    && !configuration.AutomaticExceptions.Contains(p.Key)
+                    && (p.Online || p.Visible || (visibleCharacters.Contains(identity) && IsRestorable(p)))
+                    && (!p.OwnPaused || !p.Adapter.LocalHolds && (orchestrate || IsRestorable(p))))) continue;
+                var rank = keepCurrent && p.Provider == selected ? -2
+                    : hasPreference && p.Provider == preferred ? -1 : Rank(p.Provider, configuration.Priority);
+                if (winner == null || rank < winnerRank
+                    || rank == winnerRank && (p.Provider < winner.Provider
+                        || p.Provider == winner.Provider && string.CompareOrdinal(p.Key, winner.Key) < 0))
+                {
+                    winner = p;
+                    winnerRank = rank;
+                }
+            }
+            if (winner == null)
             {
                 // Retain an outage decision until a fallback becomes available, and retain a pin
                 // while a character is absent so their next observed return can reset it.
@@ -252,11 +288,6 @@ internal sealed class DuplicatePolicy
                 continue;
             }
 
-            var hasPreference = configuration.PreferredProviders.TryGetValue(identity, out var preferred);
-            var keepCurrent = configuration.KeepFallbackUntilReentry && pinnedFallbacks.Contains(identity) && hasSelection;
-            var winner = candidates.OrderBy(p => keepCurrent && p.Provider == selected ? -2
-                    : hasPreference && p.Provider == preferred ? -1 : Rank(p.Provider, configuration.Priority))
-                .ThenBy(p => p.Provider).ThenBy(p => p.Key, StringComparer.Ordinal).First();
             if (configuration.KeepFallbackUntilReentry && selectedDisconnected && winner.Provider != selected)
             {
                 pinnedFallbacks.Add(identity);
@@ -287,10 +318,48 @@ internal sealed class DuplicatePolicy
 
         void PreservePauses(string identity, SyncProvider winner)
         {
-            var winnerPrefix = $"{winner}|";
-            foreach (var key in previousByCharacter[identity])
+            if (!previousByCharacter.TryGetValue(identity, out var keys)) return;
+            var winnerPrefix = ProviderPrefixes[winner];
+            foreach (var key in keys)
                 if (!key.StartsWith(winnerPrefix, StringComparison.Ordinal)) desired.Add(key);
         }
+    }
+
+    private static readonly IReadOnlyList<PairSnapshot> EmptyGroup = [];
+    private static readonly Dictionary<SyncProvider, string> ProviderPrefixes =
+        Enum.GetValues<SyncProvider>().ToDictionary(p => p, p => $"{p}|");
+    private readonly Dictionary<string, List<string>> previousByCharacter = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<PairSnapshot>> groups = new(StringComparer.Ordinal);
+    private readonly List<string> identities = [];
+    private readonly HashSet<string> identitySet = new(StringComparer.Ordinal);
+    private readonly HashSet<SyncProvider> connected = [];
+    private readonly Stack<List<string>> spareKeyLists = new();
+    private readonly Stack<List<PairSnapshot>> spareGroups = new();
+
+    private void RecycleBuckets(Dictionary<string, List<string>> buckets)
+    {
+        foreach (var list in buckets.Values) { list.Clear(); spareKeyLists.Push(list); }
+        buckets.Clear();
+    }
+
+    private void RecycleBuckets(Dictionary<string, List<PairSnapshot>> buckets)
+    {
+        foreach (var list in buckets.Values) { list.Clear(); spareGroups.Push(list); }
+        buckets.Clear();
+    }
+
+    private List<string> Bucket(Dictionary<string, List<string>> buckets, string key)
+    {
+        if (!buckets.TryGetValue(key, out var list))
+            buckets[key] = list = spareKeyLists.Count > 0 ? spareKeyLists.Pop() : [];
+        return list;
+    }
+
+    private List<PairSnapshot> Bucket(Dictionary<string, List<PairSnapshot>> buckets, string key)
+    {
+        if (!buckets.TryGetValue(key, out var list))
+            buckets[key] = list = spareGroups.Count > 0 ? spareGroups.Pop() : [];
+        return list;
     }
 
     private static int Rank(SyncProvider provider, List<SyncProvider> priority)
