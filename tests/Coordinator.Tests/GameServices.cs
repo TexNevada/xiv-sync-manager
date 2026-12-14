@@ -24,6 +24,7 @@ namespace Dalamud.Plugin
         string InternalName { get; }
         string Name { get; }
         bool IsLoaded { get; }
+        Version Version { get; }
     }
 }
 namespace Dalamud.Plugin.Internal.Types
