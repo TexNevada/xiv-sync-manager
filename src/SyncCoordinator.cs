@@ -845,6 +845,11 @@ public sealed partial class SyncCoordinator
     public bool IsAutomatic(PairSnapshot pair) => automaticPauses.Contains(pair.Key);
     public bool IsWaitingForReconnect(string identity) => duplicatePolicy.IsWaitingForReconnect(identity);
     public bool IsKeepingFallback(string identity) => duplicatePolicy.IsKeepingFallback(identity);
+    public string? WhyFor(string identity)
+    {
+        if (!configuration.AutomaticManagement) return null;
+        lock (SyncRoot) return duplicatePolicy.DecisionFor(identity)?.Explain();
+    }
     public string? ConnectionProgressFor(SyncProvider provider)
     {
         if (!connectionOperations.TryGetValue(provider, out var operation)) return null;

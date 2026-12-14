@@ -572,8 +572,8 @@ public sealed partial class MainWindow : Window, IDisposable
                 Tooltip(retry);
             else if (!character.Online)
                 Tooltip("No sync reports this character online. Pause and Resume choices are saved for later.");
-            else if (coordinator.IsKeepingFallback(character.Identity))
-                Tooltip("Keeping the fallback sync until this character leaves Nearby and returns.");
+            else if (coordinator.WhyFor(character.Identity) is { } why)
+                Tooltip($"Why? {why}");
         }
         if (errors.Length > 0 || externalChanges)
         {

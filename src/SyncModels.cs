@@ -129,8 +129,36 @@ public sealed record DuplicateCharacter(string Identity, string DisplayName, boo
     public bool Priority => Pairs.Any(p => p.DirectPair || p.PreferredPermissions);
 }
 
+public enum SelectionReason { Cycling, WaitingForReconnect, KeptFallback, FailedOver, Preferred, Priority, OnlyRoute, NoUsableRoute }
+
+public readonly record struct SelectionDecision(SelectionReason Reason, SyncProvider? Provider, SyncProvider? Previous, int Candidates)
+{
+    public string Explain() => Reason switch
+    {
+        SelectionReason.Cycling => "A sync is being cycled on request; backups stay paused until it finishes.",
+        SelectionReason.WaitingForReconnect =>
+            $"{Name(Provider)} disconnected under 5s ago; holding the current pauses while it reconnects.",
+        SelectionReason.KeptFallback =>
+            $"Active on {Name(Provider)}: {Name(Previous)} dropped earlier, and the fallback is held until this character leaves Nearby and returns.",
+        SelectionReason.FailedOver =>
+            $"Active on {Name(Provider)} because {Name(Previous)} was offline for more than 5s.",
+        SelectionReason.Preferred => $"Active on {Name(Provider)} because it is this character's preferred sync.",
+        SelectionReason.Priority =>
+            $"Active on {Name(Provider)} because it ranks highest in the sync priority among {Candidates} usable routes.",
+        SelectionReason.OnlyRoute => $"Active on {Name(Provider)} because it is the only usable route right now.",
+        _ => "No sync can serve this character right now (offline, paused elsewhere, held, or disconnected).",
+    };
+
+    private static string Name(SyncProvider? provider) => provider?.DisplayName() ?? "the previous sync";
+}
+
 internal sealed class DuplicatePolicy
 {
+    private readonly Dictionary<string, SyncProvider> fallbackFrom = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SelectionDecision> decisions = new(StringComparer.Ordinal);
+    internal SelectionDecision? DecisionFor(string identity) =>
+        decisions.TryGetValue(identity, out var decision) ? decision : null;
+
     private static readonly TimeSpan DisconnectGrace = TimeSpan.FromSeconds(5);
     private readonly Dictionary<SyncProvider, long> disconnectedSince = [];
     private readonly Dictionary<string, SyncProvider> selectedProviders = new(StringComparer.Ordinal);
@@ -149,6 +177,8 @@ internal sealed class DuplicatePolicy
     internal void ForgetSelection(string identity)
     {
         selectedProviders.Remove(identity);
+        fallbackFrom.Remove(identity);
+        decisions.Remove(identity);
         waitingForReconnect.Remove(identity);
         pinnedFallbacks.Remove(identity);
         departedFallbacks.Remove(identity);
@@ -157,6 +187,8 @@ internal sealed class DuplicatePolicy
     internal void ResetSelections()
     {
         selectedProviders.Clear();
+        fallbackFrom.Clear();
+        decisions.Clear();
         waitingForReconnect.Clear();
         pinnedFallbacks.Clear();
         departedFallbacks.Clear();
@@ -177,6 +209,7 @@ internal sealed class DuplicatePolicy
         }
         waitingForReconnect.Clear();
         foreignPausesToResume.Clear();
+        decisions.Clear();
         if (!configuration.AutomaticManagement)
         {
             ResetSelections();
@@ -240,6 +273,7 @@ internal sealed class DuplicatePolicy
                 }
             if (cycling)
             {
+                decisions[identity] = new(SelectionReason.Cycling, null, null, 0);
                 foreach (var pair in group)
                     if (configuration.OwnedPauses.GetValueOrDefault(pair.Key) is { NativeCycle: false, RestoreRequested: false })
                         desired.Add(pair.Key);
@@ -254,6 +288,7 @@ internal sealed class DuplicatePolicy
                 && Stopwatch.GetElapsedTime(since, now) <= DisconnectGrace)
             {
                 waitingForReconnect.Add(identity);
+                decisions[identity] = new(SelectionReason.WaitingForReconnect, selected, null, 0);
                 PreservePauses(identity, selected);
                 continue;
             }
@@ -263,6 +298,7 @@ internal sealed class DuplicatePolicy
             var keepCurrent = configuration.KeepFallbackUntilReentry && pinnedFallbacks.Contains(identity) && hasSelection;
             PairSnapshot? winner = null;
             var winnerRank = 0;
+            var candidates = 0;
             foreach (var p in group)
             {
                 if (!(p.Adapter.Connected && !p.OtherPaused && !p.ExternalHold
@@ -270,6 +306,7 @@ internal sealed class DuplicatePolicy
                     && !configuration.AutomaticExceptions.Contains(p.Key)
                     && (p.Online || p.Visible || (visibleCharacters.Contains(identity) && IsRestorable(p)))
                     && (!p.OwnPaused || !p.Adapter.LocalHolds && (orchestrate || IsRestorable(p))))) continue;
+                candidates++;
                 var rank = keepCurrent && p.Provider == selected ? -2
                     : hasPreference && p.Provider == preferred ? -1 : Rank(p.Provider, configuration.Priority);
                 if (winner == null || rank < winnerRank
@@ -285,6 +322,7 @@ internal sealed class DuplicatePolicy
                 // Retain an outage decision until a fallback becomes available, and retain a pin
                 // while a character is absent so their next observed return can reset it.
                 if (!selectedDisconnected && !pinnedFallbacks.Contains(identity)) ForgetSelection(identity);
+                decisions[identity] = new(SelectionReason.NoUsableRoute, null, hasSelection ? selected : null, 0);
                 continue;
             }
 
@@ -293,6 +331,13 @@ internal sealed class DuplicatePolicy
                 pinnedFallbacks.Add(identity);
                 if (!visibleCharacters.Contains(identity)) departedFallbacks.Add(identity);
             }
+            decisions[identity] = new(
+                selectedDisconnected && winner.Provider != selected ? SelectionReason.FailedOver
+                    : winnerRank == -2 ? SelectionReason.KeptFallback
+                    : winnerRank == -1 ? SelectionReason.Preferred
+                    : candidates == 1 ? SelectionReason.OnlyRoute : SelectionReason.Priority,
+                winner.Provider, winnerRank == -2 ? fallbackFrom.GetValueOrDefault(identity) : hasSelection ? selected : null, candidates);
+            if (selectedDisconnected && winner.Provider != selected) fallbackFrom[identity] = selected;
             selectedProviders[identity] = winner.Provider;
 
             // Release the winner's pause while keeping existing backups held until restoration completes.
