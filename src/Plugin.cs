@@ -95,7 +95,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         });
         CommandManager.AddHandler(CommandAlias, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Alias for /syncmanager. Use /xsm config to open settings, /xsm selftest for a read-only capability check.",
+            HelpMessage = "Alias for /syncmanager. Use /xsm config to open settings, /xsm selftest for a read-only capability check, /xsm dev for developer view.",
         });
         Log.Info("[Lifecycle] Loaded version {Version}; automatic management {Management}; {IndexedCharacters} indexed duplicates.",
             typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "unknown", Configuration.AutomaticManagement,
@@ -141,6 +141,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
         var argument = args.Trim();
         if (argument.Equals("config", StringComparison.OrdinalIgnoreCase)) ToggleSettingsUi();
         else if (argument.Equals("selftest", StringComparison.OrdinalIgnoreCase)) RunSelfTest();
+        else if (argument.Equals("dev", StringComparison.OrdinalIgnoreCase))
+        {
+            var developer = Configuration.ViewLevel != ViewLevel.Developer;
+            Coordinator.SetViewLevel(developer ? ViewLevel.Developer : ViewLevel.Advanced);
+            Chat.Print(developer ? "[XSM] Developer view on. Diagnostics are in Settings." : "[XSM] Developer view off.");
+        }
         else ToggleMainUi();
     }
 

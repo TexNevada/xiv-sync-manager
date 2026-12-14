@@ -20,6 +20,7 @@ public sealed partial class MainWindow
         var resume = coordinator.IsManual(pair) || coordinator.IsOwned(pair);
         var external = pair.ExternalHold || pair.OtherPaused || pair.OwnPaused && !coordinator.IsOwned(pair);
         var characterPaused = pair.CharacterIdentity != null && plugin.Configuration.CharacterPauses.Contains(pair.CharacterIdentity);
+        DrawHoldLock(pair);
         using (ImRaii.Disabled(coordinator.IsPending(pair) || external && !resume || characterPaused))
             if (ImGuiComponents.IconButton("pairPause", resume ? FontAwesomeIcon.Play : FontAwesomeIcon.Pause))
                 coordinator.SetManualPause(pair, !resume);
@@ -27,6 +28,23 @@ public sealed partial class MainWindow
             : external && !resume ? "Paused by native permissions or another player. Resume in the original plugin; the manager will not silently override it."
             : resume ? "Release this route's manager-owned pause. Automatic priority and native restrictions still apply."
             : "Pause this provider route. The manager saves its restoration record before dispatch.");
+    }
+
+    private void DrawHoldLock(PairSnapshot pair)
+    {
+        var hold = plugin.Coordinator.HoldStateFor(pair);
+        if (hold == HoldState.NotHeld) return;
+        var (colour, tip) = hold switch
+        {
+            HoldState.Confirmed => (Palette.GoodText, "Held by XSM, and the sync plugin confirms it."),
+            HoldState.Holding => (Palette.WarnText, "XSM is putting this player on hold…"),
+            _ => (Palette.BadText, "This hold slipped: the sync plugin is running this player again. XSM is retrying."),
+        };
+        ImGui.AlignTextToFramePadding();
+        using (ImRaii.PushFont(UiBuilder.IconFont))
+            ImGui.TextColored(colour, (hold == HoldState.Slipped ? FontAwesomeIcon.LockOpen : FontAwesomeIcon.Lock).ToIconString());
+        Tooltip(tip);
+        ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
     }
 
     private void DrawPairProfile(PairSnapshot pair, float width = 0)

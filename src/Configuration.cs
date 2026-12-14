@@ -9,6 +9,8 @@ using Newtonsoft.Json;
 namespace XivSyncManager;
 
 [Serializable]
+public enum ViewLevel { Simple, Advanced, Developer }
+
 public sealed class Configuration : IPluginConfiguration
 {
     private readonly record struct SaveRequest(Configuration Snapshot, bool Background);
@@ -24,6 +26,7 @@ public sealed class Configuration : IPluginConfiguration
     public int SetupVersion { get; set; }
     public SyncControlMode ControlMode { get; set; } = SyncControlMode.Interface;
     public bool RestorePausesOnUnload { get; set; }
+    public ViewLevel ViewLevel { get; set; } = ViewLevel.Simple;
     public bool KeepFallbackUntilReentry { get; set; } = true;
     // Hold the current route while it is flapping instead of following every reconnect.
     public bool StabilizeUnstableRoutes { get; set; } = true;

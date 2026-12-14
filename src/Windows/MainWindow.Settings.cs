@@ -28,12 +28,29 @@ public sealed partial class MainWindow
         using var child = ImRaii.Child("settingsContent", Vector2.Zero, false);
         if (!child.Success) return;
 
-        SettingsHeading("Sync priority");
-        ImGui.TextWrapped("Highest first. Used when a character has no preferred sync. The Wi-Fi button connects or disconnects a sync for all paired players.");
-        DrawPriority();
+        var level = plugin.Configuration.ViewLevel;
+        var advanced = level != ViewLevel.Simple;
+        if (BoldCheckbox("Advanced view", ref advanced))
+            plugin.Coordinator.SetViewLevel(advanced ? ViewLevel.Advanced : ViewLevel.Simple);
+        Tooltip("Shows sync priority, per-player sync choice and route details. Simple view keeps everything automatic.");
+        if (level == ViewLevel.Developer)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(Palette.WarnText, "Developer view on (/xsm dev to toggle)");
+        }
         ImGui.Spacing();
         ImGui.Separator();
         ImGui.Spacing();
+
+        if (advanced)
+        {
+            SettingsHeading("Sync priority");
+            ImGui.TextWrapped("Highest first. Used when a character has no preferred sync. The Wi-Fi button connects or disconnects a sync for all paired players.");
+            DrawPriority();
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+        }
 
         SettingsHeading("Appearance");
         ImGui.SetNextItemWidth(220 * ImGuiHelpers.GlobalScale);
@@ -114,10 +131,13 @@ public sealed partial class MainWindow
         ImGui.Separator();
         ImGui.Spacing();
 
-        DrawDiagnostics();
-        ImGui.Spacing();
-        ImGui.Separator();
-        ImGui.Spacing();
+        if (level == ViewLevel.Developer)
+        {
+            DrawDiagnostics();
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+        }
 
         SettingsHeading("Reset");
         ImGui.TextWrapped("Clear cache removes indexed characters and saved pause choices, and releases the manager's pauses. Disconnected syncs are released when they reconnect. Sync priority and preferred syncs are kept.");

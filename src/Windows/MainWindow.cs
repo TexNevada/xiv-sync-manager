@@ -93,6 +93,15 @@ public sealed partial class MainWindow : Window, IDisposable
         DrawManagementButton();
         Tooltip("Keeps one sync active per character. If it drops for more than five seconds, a fallback takes over.\nTurning management off keeps existing pauses; use Resume on a character to release them.");
 
+        DrawTrafficLight();
+        ImGui.SameLine();
+        if (FilledIconTextButton(FontAwesomeIcon.LifeRing, "Undo everything", Palette.BadFill))
+            RequestConfirmation("Turn XSM off and undo everything?", string.Empty,
+                "XSM stops managing syncs and hands every pause it made back to your sync plugins. Your settings are kept, and you can turn it back on any time.",
+                "Undo everything", plugin.Coordinator.PanicRestoreAll);
+        Tooltip("Panic button: turns XSM off and restores every player it paused.");
+        if (plugin.Configuration.ViewLevel == ViewLevel.Simple) return;
+
         var statuses = plugin.Coordinator.Providers.ToDictionary(p => p.Provider);
         foreach (var provider in plugin.Configuration.Priority)
         {
@@ -126,6 +135,23 @@ public sealed partial class MainWindow : Window, IDisposable
         DrawLegendButton();
 
         ImGui.TextDisabled("Lightless and PlayerSync pauses can affect both directions. Agree on a preferred sync with the other player.");
+    }
+
+    private void DrawTrafficLight()
+    {
+        var status = plugin.Coordinator.SimpleStatus();
+        var colour = status.Light switch
+        {
+            TrafficLight.Green => Palette.GoodText,
+            TrafficLight.Yellow => Palette.WarnText,
+            _ => Palette.BadText,
+        };
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        using (ImRaii.PushFont(UiBuilder.IconFont)) ImGui.TextColored(colour, FontAwesomeIcon.Circle.ToIconString());
+        ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
+        ImGui.TextColored(colour, status.Headline);
+        if (status.Detail != null) Tooltip(status.Detail);
     }
 
     private void HeaderStatusTooltip(ProviderStatus status)
@@ -524,6 +550,13 @@ public sealed partial class MainWindow : Window, IDisposable
 
         ImGui.TableNextColumn();
         var hasPreference = plugin.Configuration.PreferredProviders.TryGetValue(character.Identity, out var preferred);
+        if (plugin.Configuration.ViewLevel == ViewLevel.Simple)
+        {
+            ImGui.TextDisabled(hasPreference ? preferred.DisplayName() : "Automatic");
+            Tooltip("XSM picks the sync for you. Turn on Advanced view in Settings to choose.");
+        }
+        else
+        {
         ImGui.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##preferred", hasPreference ? preferred.DisplayName() : "Use priority"))
         {
@@ -541,6 +574,7 @@ public sealed partial class MainWindow : Window, IDisposable
             ImGui.EndCombo();
         }
         Tooltip("The sync to use for this character when management is on. Falls back to priority if unavailable. Saved across reloads.");
+        }
 
         ImGui.TableNextColumn();
         if (ImGuiComponents.IconButton("characterMediaButton", FontAwesomeIcon.SlidersH)) ImGui.OpenPopup("characterMedia");
