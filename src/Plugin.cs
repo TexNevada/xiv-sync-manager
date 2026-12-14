@@ -36,6 +36,19 @@ public sealed class Plugin : IAsyncDalamudPlugin
         });
     }
 
+    private static DateTime nextInfoNotification;
+    internal static void NotifyInfo(string message)
+    {
+        if (DateTime.UtcNow < nextInfoNotification) return;
+        nextInfoNotification = DateTime.UtcNow.AddSeconds(30);
+        Notifications.AddNotification(new Notification
+        {
+            Title = "XIV Sync Manager",
+            Content = message,
+            Type = NotificationType.Info,
+        });
+    }
+
     private const string CommandName = "/syncmanager";
     private const string CommandAlias = "/xsm";
     private readonly WindowSystem windows = new("XIV Sync Manager");

@@ -230,6 +230,12 @@ public sealed partial class SyncCoordinator
         var providers = Providers;
         replayRecorder.BeginPass(Stopwatch.GetTimestamp(), duplicatePolicy);
         automaticPauses = duplicatePolicy.GetAutomaticPauses(routed, configuration, providers, visibleCharacters);
+        foreach (var identity in duplicatePolicy.NewlyStabilized)
+        {
+            var name = Characters.FirstOrDefault(c => c.Identity == identity)?.DisplayName ?? identity;
+            LogAction((SyncProvider?)null, "Stabilized route", $"held on {duplicatePolicy.SelectedProvider(identity)?.DisplayName()} after repeated switching", name);
+            Plugin.NotifyInfo($"{name} kept switching sync, so XSM is holding the current one until the connection settles.");
+        }
         lastRouted = routed;
         lastVisible = new(visibleCharacters, StringComparer.Ordinal);
         previewCache.Clear();

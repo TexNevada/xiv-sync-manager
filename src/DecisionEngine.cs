@@ -64,6 +64,11 @@ internal sealed class DuplicatePolicy
     private readonly HashSet<string> foreignPausesToResume = new(StringComparer.Ordinal);
 
     internal IReadOnlyCollection<string> ForeignPausesToResume => foreignPausesToResume;
+    private readonly HashSet<string> stabilized = new(StringComparer.Ordinal);
+    private readonly List<string> newlyStabilized = [];
+    // Characters whose route was frozen by self-healing during the latest pass, for a one-time notice.
+    internal IReadOnlyList<string> NewlyStabilized => newlyStabilized;
+    internal bool IsStabilized(string identity) => stabilized.Contains(identity);
     internal bool IsWaitingForReconnect(string identity) => waitingForReconnect.Contains(identity);
     internal bool IsKeepingFallback(string identity) => pinnedFallbacks.Contains(identity);
     internal SyncProvider? SelectedProvider(string identity) =>
@@ -99,6 +104,7 @@ internal sealed class DuplicatePolicy
         fallbackFrom.Remove(identity);
         decisions.Remove(identity);
         routeChanges.Remove(identity);
+        stabilized.Remove(identity);
         waitingForReconnect.Remove(identity);
         pinnedFallbacks.Remove(identity);
         departedFallbacks.Remove(identity);
@@ -110,6 +116,7 @@ internal sealed class DuplicatePolicy
         fallbackFrom.Clear();
         decisions.Clear();
         routeChanges.Clear();
+        stabilized.Clear();
         waitingForReconnect.Clear();
         pinnedFallbacks.Clear();
         departedFallbacks.Clear();
@@ -131,6 +138,7 @@ internal sealed class DuplicatePolicy
         }
         waitingForReconnect.Clear();
         foreignPausesToResume.Clear();
+        newlyStabilized.Clear();
         decisions.Clear();
         if (!configuration.AutomaticManagement)
         {
@@ -217,7 +225,10 @@ internal sealed class DuplicatePolicy
 
             var orchestrate = configuration.ControlMode == SyncControlMode.Orchestrator && group.Count > 1;
             var hasPreference = configuration.PreferredProviders.TryGetValue(identity, out var preferred);
-            var keepCurrent = configuration.KeepFallbackUntilReentry && pinnedFallbacks.Contains(identity) && hasSelection;
+            var pinned = configuration.KeepFallbackUntilReentry && pinnedFallbacks.Contains(identity) && hasSelection;
+            // Self-healing: a flapping route holds its current sync until the switches age out of the window.
+            var stabilizing = !pinned && hasSelection && configuration.StabilizeUnstableRoutes && IsFlapping(identity);
+            var keepCurrent = pinned || stabilizing;
             PairSnapshot? winner = null;
             var winnerRank = 0;
             var candidates = 0;
@@ -255,12 +266,15 @@ internal sealed class DuplicatePolicy
             }
             decisions[identity] = new(
                 selectedDisconnected && winner.Provider != selected ? SelectionReason.FailedOver
+                    : winnerRank == -2 && stabilizing ? SelectionReason.Stabilized
                     : winnerRank == -2 ? SelectionReason.KeptFallback
                     : winnerRank == -1 ? SelectionReason.Preferred
                     : candidates == 1 ? SelectionReason.OnlyRoute : SelectionReason.Priority,
                 winner.Provider, winnerRank == -2 ? fallbackFrom.GetValueOrDefault(identity) : hasSelection ? selected : null, candidates);
             if (selectedDisconnected && winner.Provider != selected) fallbackFrom[identity] = selected;
             if (hasSelection && winner.Provider != selected) RecordRouteChange(identity, now);
+            if (stabilizing && winnerRank == -2 && stabilized.Add(identity)) newlyStabilized.Add(identity);
+            else if (!stabilizing) stabilized.Remove(identity);
             selectedProviders[identity] = winner.Provider;
 
             // Release the winner's pause while keeping existing backups held until restoration completes.

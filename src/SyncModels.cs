@@ -137,11 +137,11 @@ public sealed record DuplicateCharacter(string Identity, string DisplayName, boo
     public bool Priority => Pairs.Any(p => p.DirectPair || p.PreferredPermissions);
 }
 
-public enum SelectionReason { Cycling, WaitingForReconnect, KeptFallback, FailedOver, Preferred, Priority, OnlyRoute, NoUsableRoute }
+public enum SelectionReason { Cycling, WaitingForReconnect, KeptFallback, FailedOver, Preferred, Priority, OnlyRoute, NoUsableRoute, Stabilized }
 
 public readonly record struct SelectionDecision(SelectionReason Reason, SyncProvider? Provider, SyncProvider? Previous, int Candidates)
 {
-    public string Explain(bool unstable = false) => unstable
+    public string Explain(bool unstable = false) => unstable && Reason != SelectionReason.Stabilized
         ? $"{Explain()} This route has switched 3+ times in 10 minutes and may drop again."
         : Reason switch
     {
@@ -152,6 +152,8 @@ public readonly record struct SelectionDecision(SelectionReason Reason, SyncProv
             $"Active on {Name(Provider)}: {Name(Previous)} dropped earlier, and the fallback is held until this character leaves Nearby and returns.",
         SelectionReason.FailedOver =>
             $"Active on {Name(Provider)} because {Name(Previous)} was offline for more than 5s.",
+        SelectionReason.Stabilized =>
+            $"Held on {Name(Provider)}: this route switched 3+ times in 10 minutes, so XSM stopped following reconnects until it settles.",
         SelectionReason.Preferred => $"Active on {Name(Provider)} because it is this character's preferred sync.",
         SelectionReason.Priority =>
             $"Active on {Name(Provider)} because it ranks highest in the sync priority among {Candidates} usable routes.",
