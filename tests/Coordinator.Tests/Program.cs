@@ -32,6 +32,7 @@ EngineSeamChecks.Run(Assert);
 ReplayChecks.Run(Assert);
 WhatIfChecks.Run(Assert);
 SelfHealChecks.Run(Assert);
+PredictionChecks.Run(Assert);
 foreach (var restoreOnUnload in new[] { false, true })
 {
     TestEnvironment.Reset();

@@ -40,6 +40,11 @@ public sealed partial class MainWindow
             ImGui.TextColored(Palette.WarnText, $"Unstable routes: {unstable}");
             Tooltip("These characters keep bouncing between syncs, usually because a sync keeps dropping. Hover a character's status for details. Turning on \"Keep fallback sync until player returns\" in Settings stops the bouncing.");
         }
+        foreach (var prediction in coordinator.Predict())
+        {
+            if (prediction.Severity == PredictionSeverity.Likely) ImGui.TextColored(Palette.WarnText, $"Heads up: {prediction.Text}");
+            else ImGui.TextDisabled($"Watch: {prediction.Text}");
+        }
         using var table = ImRaii.Table("syncHealth", 6, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp);
         if (!table.Success) return;
         ImGui.TableSetupColumn("Sync", ImGuiTableColumnFlags.WidthStretch, 2);

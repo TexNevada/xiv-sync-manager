@@ -104,12 +104,26 @@ public sealed partial class SyncCoordinator
 
     public string DiagnosticsText(string pluginVersion, IReadOnlyList<SelfTestCheck>? selfTest)
     {
-        lock (SyncRoot) return HealthReport.Format(Health(), pluginVersion, DateTime.Now, selfTest, ActionLogText(), UnstableRoutes);
+        lock (SyncRoot) return HealthReport.Format(Health(), pluginVersion, DateTime.Now, selfTest, ActionLogText(), UnstableRoutes, Predict());
     }
 
     public int UnstableRoutes
     {
         get { lock (SyncRoot) return configuration.AutomaticManagement ? duplicatePolicy.FlappingCount : 0; }
+    }
+
+    private IReadOnlyList<Prediction>? predictionCache;
+
+    public IReadOnlyList<Prediction> Predict()
+    {
+        lock (SyncRoot)
+        {
+            if (!configuration.AutomaticManagement) return [];
+            if (predictionCache != null) return predictionCache;
+            var names = Characters.ToDictionary(c => c.Identity, c => c.DisplayName, StringComparer.Ordinal);
+            return predictionCache = Predictions.Evaluate(duplicatePolicy, Providers, Pairs,
+                p => retryFailures.GetValueOrDefault(p.Key), MaxAutomaticRetries, id => names.GetValueOrDefault(id, id));
+        }
     }
 
     public bool ReplayRecording

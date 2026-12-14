@@ -8,6 +8,7 @@
     <Compile Include="../../src/DecisionEngine.cs" Link="DecisionEngine.cs" />
     <Compile Include="../../src/DecisionReplay.cs" Link="DecisionReplay.cs" />
     <Compile Include="../../src/DecisionPreview.cs" Link="DecisionPreview.cs" />
+    <Compile Include="../../src/Predictions.cs" Link="Predictions.cs" />
     <Compile Include="../../src/SyncCoordinator.cs" Link="SyncCoordinator.cs" />
     <Compile Include="../../src/SyncCoordinator.Media.cs" Link="SyncCoordinator.Media.cs" />
     <Compile Include="../../src/SyncCoordinator.Recovery.cs" Link="SyncCoordinator.Recovery.cs" />

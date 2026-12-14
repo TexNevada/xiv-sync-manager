@@ -27,6 +27,13 @@ internal sealed class DuplicatePolicy
     internal DuplicatePolicy() : this(Stopwatch.GetTimestamp) { }
     internal DuplicatePolicy(Func<long> clock) => this.clock = clock;
 
+    private readonly Dictionary<SyncProvider, Queue<long>> providerDrops = [];
+    private readonly HashSet<SyncProvider> seenConnected = [];
+    // Connected-to-disconnected transitions in the last 10 minutes. A sync that never connected has not dropped.
+    internal int ProviderDrops(SyncProvider provider) => providerDrops.TryGetValue(provider, out var d) ? d.Count : 0;
+    internal IEnumerable<string> RoutedIdentities => selectedProviders.Keys;
+    internal const int FlapLimit = FlapThreshold;
+
     internal int RouteChanges(string identity) => routeChanges.TryGetValue(identity, out var changes) ? changes.Count : 0;
     internal bool IsFlapping(string identity) => RouteChanges(identity) >= FlapThreshold;
     internal int FlappingCount
@@ -129,12 +136,19 @@ internal sealed class DuplicatePolicy
         var desired = new HashSet<string>(previousPauses.Count, StringComparer.Ordinal);
         var now = clock();
         if (routeChanges.Count > 0) AgeRouteChanges(now);
+        foreach (var drops in providerDrops.Values)
+            while (drops.Count > 0 && Stopwatch.GetElapsedTime(drops.Peek(), now) > FlapWindow) drops.Dequeue();
         connected.Clear();
         foreach (var provider in providers)
         {
             if (provider.Connected) connected.Add(provider.Provider);
             if (provider.Connected) disconnectedSince.Remove(provider.Provider);
-            else disconnectedSince.TryAdd(provider.Provider, now);
+            else if (disconnectedSince.TryAdd(provider.Provider, now) && seenConnected.Contains(provider.Provider))
+            {
+                if (!providerDrops.TryGetValue(provider.Provider, out var drops)) providerDrops[provider.Provider] = drops = new();
+                drops.Enqueue(now);
+            }
+            if (provider.Connected) seenConnected.Add(provider.Provider);
         }
         waitingForReconnect.Clear();
         foreignPausesToResume.Clear();

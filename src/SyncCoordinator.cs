@@ -239,6 +239,7 @@ public sealed partial class SyncCoordinator
         lastRouted = routed;
         lastVisible = new(visibleCharacters, StringComparer.Ordinal);
         previewCache.Clear();
+        predictionCache = null;
         replayRecorder.Record(Stopwatch.GetTimestamp(), routed, configuration, providers, visibleCharacters, duplicatePolicy, automaticPauses);
         yield return "Select automatic pauses";
 
