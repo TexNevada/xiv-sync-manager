@@ -89,7 +89,8 @@ public sealed partial class SyncCoordinator
     {
         lock (SyncRoot)
         {
-            var checks = SelfTest.Evaluate(Providers, Pairs, UnresolvedPauses, configuration.DuplicateCharacters.Count, IsRetrying);
+            var checks = SelfTest.Evaluate(Providers, Pairs, UnresolvedPauses, configuration.DuplicateCharacters.Count, IsRetrying,
+                provider => adapters.First(a => a.Provider == provider).ContractGaps);
             LogAction((SyncProvider?)null, "Self-test",
                 $"{checks.Count(c => c.Result == SelfTestResult.Pass)} pass, {checks.Count(c => c.Result == SelfTestResult.Warn)} warn, " +
                 $"{checks.Count(c => c.Result == SelfTestResult.Fail)} fail");

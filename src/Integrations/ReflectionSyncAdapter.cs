@@ -14,6 +14,10 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
 {
     internal const string HoldSource = "XIV Sync Manager";
     private object? instance;
+    private IReadOnlyList<ContractGap>? contractGaps;
+    // Null until the sync plugin is loaded. Cached per loaded instance; types do not change while loaded.
+    internal IReadOnlyList<ContractGap>? ContractGaps =>
+        instance == null ? null : contractGaps ??= IpcContract.Check(Provider, instance.GetType().Assembly);
     private object? pairManager;
     private object? api;
     private ProfileIntegration? profiles;
@@ -167,6 +171,7 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
     private void Reset()
     {
         instance = null;
+        contractGaps = null;
         pairManager = null;
         api = null;
         profiles = null;

@@ -23,6 +23,7 @@
     <Compile Include="../../src/SyncProvider.cs" Link="SyncProvider.cs" />
     <Compile Include="../../src/Integrations/ReflectionSyncAdapter.cs" Link="Integrations/ReflectionSyncAdapter.cs" />
     <Compile Include="../../src/Integrations/ReflectionAccess.cs" Link="Integrations/ReflectionAccess.cs" />
+    <Compile Include="../../src/Integrations/IpcContract.cs" Link="Integrations/IpcContract.cs" />
     <Compile Include="../../src/Integrations/IntegrationDiagnostics.cs" Link="Integrations/IntegrationDiagnostics.cs" />
     <Compile Include="../../src/Integrations/ProfileIntegration.cs" Link="Integrations/ProfileIntegration.cs" />
     <Compile Include="../../src/Integrations/VramDiagnostics.cs" Link="Integrations/VramDiagnostics.cs" />
