@@ -26,6 +26,9 @@ public sealed partial class SyncCoordinator
     private readonly Dictionary<SyncProvider, string> connectionErrors = [];
     private readonly DuplicatePolicy duplicatePolicy = new();
     private readonly DecisionRecorder replayRecorder = new();
+    private PairSnapshot[] lastRouted = [];
+    private HashSet<string> lastVisible = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> previewCache = new(StringComparer.Ordinal);
     private HashSet<string> automaticPauses = new(StringComparer.Ordinal);
     private DateTime nextRefresh;
     private IEnumerator<string>? refresh;
@@ -227,6 +230,9 @@ public sealed partial class SyncCoordinator
         var providers = Providers;
         replayRecorder.BeginPass(Stopwatch.GetTimestamp(), duplicatePolicy);
         automaticPauses = duplicatePolicy.GetAutomaticPauses(routed, configuration, providers, visibleCharacters);
+        lastRouted = routed;
+        lastVisible = new(visibleCharacters, StringComparer.Ordinal);
+        previewCache.Clear();
         replayRecorder.Record(Stopwatch.GetTimestamp(), routed, configuration, providers, visibleCharacters, duplicatePolicy, automaticPauses);
         yield return "Select automatic pauses";
 
@@ -1093,6 +1099,40 @@ public sealed partial class SyncCoordinator
             configuration.Save();
             RefreshSoon();
         }
+    }
+
+    // Hover text for the priority arrows and preference menu. Cached until the next engine pass.
+    public string PreviewPriorityMove(int index, int offset)
+    {
+        lock (SyncRoot)
+        {
+            var target = index + offset;
+            if (!configuration.AutomaticManagement || target < 0 || target >= configuration.Priority.Count) return "";
+            return Preview($"priority:{index}:{offset}", c =>
+                (c.Priority[index], c.Priority[target]) = (c.Priority[target], c.Priority[index]), p => p.ResetSelections());
+        }
+    }
+
+    public string PreviewPreferred(string identity, SyncProvider? provider)
+    {
+        lock (SyncRoot)
+        {
+            if (!configuration.AutomaticManagement) return "";
+            return Preview($"preferred:{identity}:{provider}", c =>
+            {
+                if (provider == null) c.PreferredProviders.Remove(identity);
+                else c.PreferredProviders[identity] = provider.Value;
+            }, p => p.ForgetSelection(identity));
+        }
+    }
+
+    private string Preview(string cacheKey, Action<Configuration> change, Action<DuplicatePolicy> reset)
+    {
+        if (previewCache.TryGetValue(cacheKey, out var cached)) return cached;
+        var changes = DecisionPreview.Preview(duplicatePolicy, Stopwatch.GetTimestamp(), lastRouted, configuration,
+            Providers, lastVisible, change, reset);
+        var names = Characters.ToDictionary(c => c.Identity, c => c.DisplayName, StringComparer.Ordinal);
+        return previewCache[cacheKey] = DecisionPreview.Summarize(changes, id => names.GetValueOrDefault(id, id));
     }
 
     public void MovePriority(int index, int offset)

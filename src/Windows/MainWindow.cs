@@ -252,11 +252,11 @@ public sealed partial class MainWindow : Window, IDisposable
             using var id = ImRaii.PushId(provider.ToString());
             using (ImRaii.Disabled(index == 0))
                 if (ImGui.ArrowButton("up", ImGuiDir.Up)) coordinator.MovePriority(plugin.Configuration.Priority.IndexOf(provider), -1);
-            Tooltip("Move up.");
+            Tooltip("Move up.", () => index == 0 ? "" : coordinator.PreviewPriorityMove(plugin.Configuration.Priority.IndexOf(provider), -1));
             ImGui.SameLine();
             using (ImRaii.Disabled(index == order.Length - 1))
                 if (ImGui.ArrowButton("down", ImGuiDir.Down)) coordinator.MovePriority(plugin.Configuration.Priority.IndexOf(provider), 1);
-            Tooltip("Move down.");
+            Tooltip("Move down.", () => index == order.Length - 1 ? "" : coordinator.PreviewPriorityMove(plugin.Configuration.Priority.IndexOf(provider), 1));
             ImGui.SameLine();
             var status = statuses[provider];
             DrawConnectionIndicator(status);
@@ -535,6 +535,7 @@ public sealed partial class MainWindow : Window, IDisposable
                 var selected = hasPreference && preferred == provider;
                 if (ImGui.Selectable(provider.DisplayName(), selected))
                     coordinator.SetPreferred(character.Identity, provider);
+                if (!selected) Tooltip("", () => coordinator.PreviewPreferred(character.Identity, provider));
                 if (selected) ImGui.SetItemDefaultFocus();
             }
             ImGui.EndCombo();
@@ -674,6 +675,15 @@ public sealed partial class MainWindow : Window, IDisposable
         if (active.Length == 0) return "Paused elsewhere";
         if (!plugin.Configuration.AutomaticManagement) return "Syncing";
         return coordinator.IsKeepingFallback(character.Identity) ? "Managed (fallback)" : "Managed";
+    }
+
+    // The preview only runs while the item is hovered.
+    private static void Tooltip(string text, Func<string> preview)
+    {
+        if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) return;
+        var extra = preview();
+        var full = string.IsNullOrEmpty(extra) ? text : string.IsNullOrEmpty(text) ? extra : $"{text}\n\n{extra}";
+        if (full.Length > 0) Tooltip(full);
     }
 
     private static void Tooltip(string text)
