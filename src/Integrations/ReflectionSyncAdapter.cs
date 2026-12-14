@@ -14,6 +14,11 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
 {
     internal const string HoldSource = "XIV Sync Manager";
     private object? instance;
+    private string? localUid;
+    private IReadOnlyList<ContractGap>? contractGaps;
+    // Null until the sync plugin is loaded. Cached per loaded instance; types do not change while loaded.
+    internal IReadOnlyList<ContractGap>? ContractGaps =>
+        instance == null ? null : contractGaps ??= IpcContract.Check(Provider, instance.GetType().Assembly);
     private object? pairManager;
     private object? api;
     private ProfileIntegration? profiles;
@@ -167,10 +172,12 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
     private void Reset()
     {
         instance = null;
+        contractGaps = null;
         pairManager = null;
         api = null;
         profiles = null;
         scope = string.Empty;
+        localUid = null;
         observedServer = null;
         LocalHolds = false;
         permissionExtensions.Clear();
@@ -186,6 +193,7 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
         var localUid = ReflectionAccess.Text(ReflectionAccess.Read(api, "UID"));
         if (string.IsNullOrWhiteSpace(serverUri) || string.IsNullOrWhiteSpace(localUid))
             throw new NotSupportedException("The server or local account identity is unavailable.");
+        this.localUid = localUid;
         return $"{Provider}|{Uri.EscapeDataString(serverUri.TrimEnd('/'))}|{Uri.EscapeDataString(localUid)}|";
     }
 
@@ -242,7 +250,7 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
         if (string.IsNullOrEmpty(ident)) ident = ReflectionAccess.Text(ReflectionAccess.Read(pair, "HashedCID"));
         return new PairSnapshot
         {
-            Provider = Provider, Key = scope + Uri.EscapeDataString(uid), Uid = uid,
+            Provider = Provider, Key = scope + Uri.EscapeDataString(uid), Uid = uid, LocalUid = localUid,
             Label = ReflectionAccess.Text(ReflectionAccess.Read(user, "AliasOrUID")) is { Length: > 0 } alias ? alias : uid,
             Ident = ident,
             PlayerName = ReflectionAccess.Text(ReflectionAccess.Read(pair, "PlayerName") ?? ReflectionAccess.Read(handler, "PlayerName")),

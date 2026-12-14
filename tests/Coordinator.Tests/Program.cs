@@ -27,6 +27,15 @@ DiagnosticsChecks.Run(Assert);
 ControlModeChecks.Run(Assert);
 WhyChecks.Run(Assert);
 HealthChecks.Run(Assert);
+EngineClockChecks.Run(Assert);
+EngineSeamChecks.Run(Assert);
+ReplayChecks.Run(Assert);
+WhatIfChecks.Run(Assert);
+SelfHealChecks.Run(Assert);
+PredictionChecks.Run(Assert);
+IpcContractChecks.Run(Assert);
+AgreementChecks.Run(Assert);
+FirstRunChecks.Run(Assert);
 foreach (var restoreOnUnload in new[] { false, true })
 {
     TestEnvironment.Reset();

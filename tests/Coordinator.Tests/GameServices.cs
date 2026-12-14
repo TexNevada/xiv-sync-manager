@@ -64,6 +64,8 @@ namespace XivSyncManager
         public static List<object> ObjectTable { get; } = [];
         public static int AttentionNotifications { get; set; }
         internal static void NotifyAttention() => AttentionNotifications++;
+        public static List<string> InfoNotifications { get; } = [];
+        internal static void NotifyInfo(string message) => InfoNotifications.Add(message);
     }
     public sealed class TestPluginInterface
     {

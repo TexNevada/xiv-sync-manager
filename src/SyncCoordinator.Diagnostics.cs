@@ -89,7 +89,8 @@ public sealed partial class SyncCoordinator
     {
         lock (SyncRoot)
         {
-            var checks = SelfTest.Evaluate(Providers, Pairs, UnresolvedPauses, configuration.DuplicateCharacters.Count, IsRetrying);
+            var checks = SelfTest.Evaluate(Providers, Pairs, UnresolvedPauses, configuration.DuplicateCharacters.Count, IsRetrying,
+                provider => adapters.First(a => a.Provider == provider).ContractGaps);
             LogAction((SyncProvider?)null, "Self-test",
                 $"{checks.Count(c => c.Result == SelfTestResult.Pass)} pass, {checks.Count(c => c.Result == SelfTestResult.Warn)} warn, " +
                 $"{checks.Count(c => c.Result == SelfTestResult.Fail)} fail");
@@ -104,7 +105,43 @@ public sealed partial class SyncCoordinator
 
     public string DiagnosticsText(string pluginVersion, IReadOnlyList<SelfTestCheck>? selfTest)
     {
-        lock (SyncRoot) return HealthReport.Format(Health(), pluginVersion, DateTime.Now, selfTest, ActionLogText());
+        lock (SyncRoot) return HealthReport.Format(Health(), pluginVersion, DateTime.Now, selfTest, ActionLogText(), UnstableRoutes, Predict());
+    }
+
+    public int UnstableRoutes
+    {
+        get { lock (SyncRoot) return configuration.AutomaticManagement ? duplicatePolicy.FlappingCount : 0; }
+    }
+
+    private IReadOnlyList<Prediction>? predictionCache;
+
+    public IReadOnlyList<Prediction> Predict()
+    {
+        lock (SyncRoot)
+        {
+            if (!configuration.AutomaticManagement) return [];
+            if (predictionCache != null) return predictionCache;
+            var names = Characters.ToDictionary(c => c.Identity, c => c.DisplayName, StringComparer.Ordinal);
+            return predictionCache = Predictions.Evaluate(duplicatePolicy, Providers, Pairs,
+                p => retryFailures.GetValueOrDefault(p.Key), MaxAutomaticRetries, id => names.GetValueOrDefault(id, id));
+        }
+    }
+
+    public bool ReplayRecording
+    {
+        get { lock (SyncRoot) return replayRecorder.Enabled; }
+        set { lock (SyncRoot) { replayRecorder.Enabled = value; if (!value) replayRecorder.Clear(); } }
+    }
+
+    public int ReplayFrames
+    {
+        get { lock (SyncRoot) return replayRecorder.Count; }
+    }
+
+    // Anonymized, so it can be shared in a bug report.
+    public string ReplayLogText()
+    {
+        lock (SyncRoot) return DecisionReplay.Serialize(DecisionReplay.Anonymize(replayRecorder.Frames));
     }
 
     // Countdown for the UI. Null when the pair has no scheduled retry.

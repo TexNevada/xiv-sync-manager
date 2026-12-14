@@ -46,6 +46,15 @@ public sealed class PairSnapshot
     public SoundActivity Audio { get; set; } = new(false, null, false, null, "Audio activity is unavailable.");
     internal object Pair { get; init; } = null!;
     internal ReflectionSyncAdapter Adapter { get; init; } = null!;
+    // Route state the engine reads. Replays and previews set these instead of a live adapter.
+    internal bool? RouteConnected { get; init; }
+    internal bool? RouteLocalHolds { get; init; }
+    internal bool IsConnected => RouteConnected ?? Adapter.Connected;
+    // Our own account UID on this sync. Both XSM users compare the same two UIDs, so they agree on who leads.
+    public string? LocalUid { get; init; }
+    internal bool? RouteLeads { get; init; }
+    internal bool LeadsPeer => RouteLeads ?? (!string.IsNullOrEmpty(LocalUid) && string.CompareOrdinal(LocalUid, Uid) < 0);
+    internal bool UsesLocalHolds => RouteLocalHolds ?? Adapter.LocalHolds;
 }
 
 public enum ProfileAvailability { Available, Cached, NoProfile, Unknown, Unavailable, Paused }
@@ -132,11 +141,13 @@ public sealed record DuplicateCharacter(string Identity, string DisplayName, boo
     public bool Priority => Pairs.Any(p => p.DirectPair || p.PreferredPermissions);
 }
 
-public enum SelectionReason { Cycling, WaitingForReconnect, KeptFallback, FailedOver, Preferred, Priority, OnlyRoute, NoUsableRoute }
+public enum SelectionReason { Cycling, WaitingForReconnect, KeptFallback, FailedOver, Preferred, Priority, OnlyRoute, NoUsableRoute, Stabilized, Leading }
 
 public readonly record struct SelectionDecision(SelectionReason Reason, SyncProvider? Provider, SyncProvider? Previous, int Candidates)
 {
-    public string Explain() => Reason switch
+    public string Explain(bool unstable = false) => unstable && Reason != SelectionReason.Stabilized
+        ? $"{Explain()} This route has switched 3+ times in 10 minutes and may drop again."
+        : Reason switch
     {
         SelectionReason.Cycling => "A sync is being cycled on request; backups stay paused until it finishes.",
         SelectionReason.WaitingForReconnect =>
@@ -145,6 +156,10 @@ public readonly record struct SelectionDecision(SelectionReason Reason, SyncProv
             $"Active on {Name(Provider)}: {Name(Previous)} dropped earlier, and the fallback is held until this character leaves Nearby and returns.",
         SelectionReason.FailedOver =>
             $"Active on {Name(Provider)} because {Name(Previous)} was offline for more than 5s.",
+        SelectionReason.Stabilized =>
+            $"Held on {Name(Provider)}: this route switched 3+ times in 10 minutes, so XSM stopped following reconnects until it settles.",
+        SelectionReason.Leading =>
+            $"Holding {Name(Provider)}: the other player's sync manager paused it. Your account leads this pair, so their side switches to match.",
         SelectionReason.Preferred => $"Active on {Name(Provider)} because it is this character's preferred sync.",
         SelectionReason.Priority =>
             $"Active on {Name(Provider)} because it ranks highest in the sync priority among {Candidates} usable routes.",
@@ -153,266 +168,4 @@ public readonly record struct SelectionDecision(SelectionReason Reason, SyncProv
     };
 
     private static string Name(SyncProvider? provider) => provider?.DisplayName() ?? "the previous sync";
-}
-
-internal sealed class DuplicatePolicy
-{
-    private readonly Dictionary<string, SyncProvider> fallbackFrom = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, SelectionDecision> decisions = new(StringComparer.Ordinal);
-    internal SelectionDecision? DecisionFor(string identity) =>
-        decisions.TryGetValue(identity, out var decision) ? decision : null;
-
-    private static readonly TimeSpan DisconnectGrace = TimeSpan.FromSeconds(5);
-    private readonly Dictionary<SyncProvider, long> disconnectedSince = [];
-    private readonly Dictionary<string, SyncProvider> selectedProviders = new(StringComparer.Ordinal);
-    private readonly HashSet<string> waitingForReconnect = new(StringComparer.Ordinal);
-    private readonly HashSet<string> pinnedFallbacks = new(StringComparer.Ordinal);
-    private readonly HashSet<string> departedFallbacks = new(StringComparer.Ordinal);
-    private HashSet<string> previousPauses = new(StringComparer.Ordinal);
-    private readonly HashSet<string> foreignPausesToResume = new(StringComparer.Ordinal);
-
-    internal IReadOnlyCollection<string> ForeignPausesToResume => foreignPausesToResume;
-    internal bool IsWaitingForReconnect(string identity) => waitingForReconnect.Contains(identity);
-    internal bool IsKeepingFallback(string identity) => pinnedFallbacks.Contains(identity);
-    internal SyncProvider? SelectedProvider(string identity) =>
-        selectedProviders.TryGetValue(identity, out var provider) ? provider : null;
-
-    internal void ForgetSelection(string identity)
-    {
-        selectedProviders.Remove(identity);
-        fallbackFrom.Remove(identity);
-        decisions.Remove(identity);
-        waitingForReconnect.Remove(identity);
-        pinnedFallbacks.Remove(identity);
-        departedFallbacks.Remove(identity);
-    }
-
-    internal void ResetSelections()
-    {
-        selectedProviders.Clear();
-        fallbackFrom.Clear();
-        decisions.Clear();
-        waitingForReconnect.Clear();
-        pinnedFallbacks.Clear();
-        departedFallbacks.Clear();
-    }
-
-    internal HashSet<string> GetAutomaticPauses(
-        IReadOnlyList<PairSnapshot> pairs, Configuration configuration,
-        IReadOnlyList<ProviderStatus> providers, IReadOnlySet<string> visibleCharacters)
-    {
-        var desired = new HashSet<string>(previousPauses.Count, StringComparer.Ordinal);
-        var now = Stopwatch.GetTimestamp();
-        connected.Clear();
-        foreach (var provider in providers)
-        {
-            if (provider.Connected) connected.Add(provider.Provider);
-            if (provider.Connected) disconnectedSince.Remove(provider.Provider);
-            else disconnectedSince.TryAdd(provider.Provider, now);
-        }
-        waitingForReconnect.Clear();
-        foreignPausesToResume.Clear();
-        decisions.Clear();
-        if (!configuration.AutomaticManagement)
-        {
-            ResetSelections();
-            previousPauses.Clear();
-            return desired;
-        }
-
-        if (!configuration.KeepFallbackUntilReentry)
-        {
-            pinnedFallbacks.Clear();
-            departedFallbacks.Clear();
-        }
-        else
-        {
-            // Game-object presence is independent of a sync handler being paused or disconnected.
-            // Require an observed departure followed by a return before using preferences again.
-            foreach (var identity in pinnedFallbacks.ToArray())
-            {
-                if (!visibleCharacters.Contains(identity)) departedFallbacks.Add(identity);
-                else if (departedFallbacks.Contains(identity)) ForgetSelection(identity);
-            }
-        }
-
-        // Index settled backup pauses once. A character must not scan every other
-        // character's pauses, or allocate a provider prefix for every global key.
-        // Buffers are reused across passes so steady-state selection does not allocate per character.
-        RecycleBuckets(previousByCharacter);
-        foreach (var key in previousPauses)
-        {
-            if (!configuration.OwnedPauses.TryGetValue(key, out var owned) || owned.RestoreRequested
-                || configuration.ManualPauses.Contains(key) || configuration.AutomaticExceptions.Contains(key)) continue;
-            Bucket(previousByCharacter, owned.CharacterIdentity).Add(key);
-        }
-        RecycleBuckets(groups);
-        for (var index = 0; index < pairs.Count; index++)
-        {
-            var pair = pairs[index];
-            if (pair.CharacterIdentity != null) Bucket(groups, pair.CharacterIdentity).Add(pair);
-        }
-        identities.Clear();
-        identitySet.Clear();
-        foreach (var identity in groups.Keys) if (identitySet.Add(identity)) identities.Add(identity);
-        foreach (var identity in selectedProviders.Keys) if (identitySet.Add(identity)) identities.Add(identity);
-
-        foreach (var identity in identities)
-        {
-            IReadOnlyList<PairSnapshot> group = groups.TryGetValue(identity, out var grouped) ? grouped : EmptyGroup;
-            if (configuration.CharacterPauses.Contains(identity))
-            {
-                ForgetSelection(identity);
-                continue;
-            }
-
-            // A user-requested cycle is temporary, not a reason to activate a backup.
-            var cycling = false;
-            foreach (var pair in group)
-                if (pair.Adapter.Connected && configuration.OwnedPauses.GetValueOrDefault(pair.Key)?.NativeCycle == true)
-                {
-                    cycling = true;
-                    break;
-                }
-            if (cycling)
-            {
-                decisions[identity] = new(SelectionReason.Cycling, null, null, 0);
-                foreach (var pair in group)
-                    if (configuration.OwnedPauses.GetValueOrDefault(pair.Key) is { NativeCycle: false, RestoreRequested: false })
-                        desired.Add(pair.Key);
-                continue;
-            }
-
-            // Keep existing backup pauses during a brief outage; repeated refreshes do not restart the timer.
-            var hasSelection = selectedProviders.TryGetValue(identity, out var selected);
-            var selectedDisconnected = hasSelection && !connected.Contains(selected);
-            if (selectedDisconnected
-                && disconnectedSince.TryGetValue(selected, out var since)
-                && Stopwatch.GetElapsedTime(since, now) <= DisconnectGrace)
-            {
-                waitingForReconnect.Add(identity);
-                decisions[identity] = new(SelectionReason.WaitingForReconnect, selected, null, 0);
-                PreservePauses(identity, selected);
-                continue;
-            }
-
-            var orchestrate = configuration.ControlMode == SyncControlMode.Orchestrator && group.Count > 1;
-            var hasPreference = configuration.PreferredProviders.TryGetValue(identity, out var preferred);
-            var keepCurrent = configuration.KeepFallbackUntilReentry && pinnedFallbacks.Contains(identity) && hasSelection;
-            PairSnapshot? winner = null;
-            var winnerRank = 0;
-            var candidates = 0;
-            foreach (var p in group)
-            {
-                if (!(p.Adapter.Connected && !p.OtherPaused && !p.ExternalHold
-                    && !configuration.IsManuallyPaused(p)
-                    && !configuration.AutomaticExceptions.Contains(p.Key)
-                    && (p.Online || p.Visible || (visibleCharacters.Contains(identity) && IsRestorable(p)))
-                    && (!p.OwnPaused || !p.Adapter.LocalHolds && (orchestrate || IsRestorable(p))))) continue;
-                candidates++;
-                var rank = keepCurrent && p.Provider == selected ? -2
-                    : hasPreference && p.Provider == preferred ? -1 : Rank(p.Provider, configuration.Priority);
-                if (winner == null || rank < winnerRank
-                    || rank == winnerRank && (p.Provider < winner.Provider
-                        || p.Provider == winner.Provider && string.CompareOrdinal(p.Key, winner.Key) < 0))
-                {
-                    winner = p;
-                    winnerRank = rank;
-                }
-            }
-            if (winner == null)
-            {
-                // Retain an outage decision until a fallback becomes available, and retain a pin
-                // while a character is absent so their next observed return can reset it.
-                if (!selectedDisconnected && !pinnedFallbacks.Contains(identity)) ForgetSelection(identity);
-                decisions[identity] = new(SelectionReason.NoUsableRoute, null, hasSelection ? selected : null, 0);
-                continue;
-            }
-
-            if (configuration.KeepFallbackUntilReentry && selectedDisconnected && winner.Provider != selected)
-            {
-                pinnedFallbacks.Add(identity);
-                if (!visibleCharacters.Contains(identity)) departedFallbacks.Add(identity);
-            }
-            decisions[identity] = new(
-                selectedDisconnected && winner.Provider != selected ? SelectionReason.FailedOver
-                    : winnerRank == -2 ? SelectionReason.KeptFallback
-                    : winnerRank == -1 ? SelectionReason.Preferred
-                    : candidates == 1 ? SelectionReason.OnlyRoute : SelectionReason.Priority,
-                winner.Provider, winnerRank == -2 ? fallbackFrom.GetValueOrDefault(identity) : hasSelection ? selected : null, candidates);
-            if (selectedDisconnected && winner.Provider != selected) fallbackFrom[identity] = selected;
-            selectedProviders[identity] = winner.Provider;
-
-            // Release the winner's pause while keeping existing backups held until restoration completes.
-            PreservePauses(identity, winner.Provider);
-            if (orchestrate && winner.OwnPaused && !configuration.OwnedPauses.ContainsKey(winner.Key))
-                foreignPausesToResume.Add(winner.Key);
-            if (winner.OwnPaused || winner.ManagerHeld
-                || (configuration.OwnedPauses.TryGetValue(winner.Key, out var restoring) && restoring.RestoreRequested)) continue;
-
-            foreach (var pair in group)
-            {
-                if (pair.Provider != winner.Provider && !configuration.IsManuallyPaused(pair)
-                    && !configuration.AutomaticExceptions.Contains(pair.Key)
-                    && (pair.Online || configuration.OwnedPauses.ContainsKey(pair.Key)))
-                    desired.Add(pair.Key);
-            }
-        }
-        previousPauses = desired;
-        return desired;
-
-        bool IsRestorable(PairSnapshot pair) => configuration.OwnedPauses.TryGetValue(pair.Key, out var owned)
-            && owned.LocalHold == pair.Adapter.LocalHolds && (!owned.LocalHold || pair.ManagerHeld);
-
-        void PreservePauses(string identity, SyncProvider winner)
-        {
-            if (!previousByCharacter.TryGetValue(identity, out var keys)) return;
-            var winnerPrefix = ProviderPrefixes[winner];
-            foreach (var key in keys)
-                if (!key.StartsWith(winnerPrefix, StringComparison.Ordinal)) desired.Add(key);
-        }
-    }
-
-    private static readonly IReadOnlyList<PairSnapshot> EmptyGroup = [];
-    private static readonly Dictionary<SyncProvider, string> ProviderPrefixes =
-        Enum.GetValues<SyncProvider>().ToDictionary(p => p, p => $"{p}|");
-    private readonly Dictionary<string, List<string>> previousByCharacter = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<PairSnapshot>> groups = new(StringComparer.Ordinal);
-    private readonly List<string> identities = [];
-    private readonly HashSet<string> identitySet = new(StringComparer.Ordinal);
-    private readonly HashSet<SyncProvider> connected = [];
-    private readonly Stack<List<string>> spareKeyLists = new();
-    private readonly Stack<List<PairSnapshot>> spareGroups = new();
-
-    private void RecycleBuckets(Dictionary<string, List<string>> buckets)
-    {
-        foreach (var list in buckets.Values) { list.Clear(); spareKeyLists.Push(list); }
-        buckets.Clear();
-    }
-
-    private void RecycleBuckets(Dictionary<string, List<PairSnapshot>> buckets)
-    {
-        foreach (var list in buckets.Values) { list.Clear(); spareGroups.Push(list); }
-        buckets.Clear();
-    }
-
-    private List<string> Bucket(Dictionary<string, List<string>> buckets, string key)
-    {
-        if (!buckets.TryGetValue(key, out var list))
-            buckets[key] = list = spareKeyLists.Count > 0 ? spareKeyLists.Pop() : [];
-        return list;
-    }
-
-    private List<PairSnapshot> Bucket(Dictionary<string, List<PairSnapshot>> buckets, string key)
-    {
-        if (!buckets.TryGetValue(key, out var list))
-            buckets[key] = list = spareGroups.Count > 0 ? spareGroups.Pop() : [];
-        return list;
-    }
-
-    private static int Rank(SyncProvider provider, List<SyncProvider> priority)
-    {
-        var index = priority.IndexOf(provider);
-        return index < 0 ? int.MaxValue : index;
-    }
 }

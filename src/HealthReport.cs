@@ -47,8 +47,12 @@ internal static class HealthReport
     internal static bool IsFailure(string outcome) =>
         outcome.StartsWith("Failed", StringComparison.Ordinal) || outcome.StartsWith("Suspended", StringComparison.Ordinal);
 
+    internal static string? UnstableSummary(int unstableRoutes) => unstableRoutes <= 0 ? null
+        : $"{unstableRoutes} character{(unstableRoutes == 1 ? "" : "s")} switched sync 3+ times in 10 minutes";
+
     internal static string Format(IReadOnlyList<SyncHealth> health, string pluginVersion, DateTime generatedAt,
-        IReadOnlyList<SelfTestCheck>? selfTest = null, string? actionLog = null)
+        IReadOnlyList<SelfTestCheck>? selfTest = null, string? actionLog = null, int unstableRoutes = 0,
+        IReadOnlyList<Prediction>? predictions = null)
     {
         var builder = new StringBuilder();
         builder.AppendLine($"XIV Sync Manager {pluginVersion} diagnostics, {generatedAt:yyyy-MM-dd HH:mm:ss}");
@@ -59,6 +63,12 @@ internal static class HealthReport
                 $"{sync.Pairs} pairs, {sync.PendingRetries} pending retries, {sync.Errors} errors");
             if (sync.LastError != null)
                 builder.AppendLine($"  last error{(sync.LastErrorAt is { } at ? $" at {at:HH:mm:ss}" : "")}: {sync.LastError}");
+        }
+        if (UnstableSummary(unstableRoutes) is { } unstable) builder.AppendLine($"Unstable routes: {unstable}");
+        if (predictions is { Count: > 0 })
+        {
+            builder.AppendLine("Predictions:");
+            foreach (var prediction in predictions) builder.AppendLine($"  {Predictions.Format(prediction)}");
         }
         if (selfTest is { Count: > 0 })
         {

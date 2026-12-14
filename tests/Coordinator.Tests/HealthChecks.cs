@@ -53,6 +53,12 @@ internal static class HealthChecks
             && text.Contains("Snowcloak (not loaded)")
             && text.Contains("Self-test:") && text.Contains("[PASS] PlayerSync")
             && text.Contains("Action log:"), "Copy diagnostics includes versions, health, self-test and action log");
+        assert(!text.Contains("Unstable routes"), "Copy diagnostics omits the unstable-route line when routes are stable");
+        var unstable = HealthReport.Format(health, "0.1.1.7", at, unstableRoutes: 2);
+        assert(unstable.Contains("Unstable routes: 2 characters switched sync 3+ times in 10 minutes"),
+            "Copy diagnostics reports characters whose route keeps switching");
+        assert(HealthReport.UnstableSummary(0) == null && HealthReport.UnstableSummary(1) == "1 character switched sync 3+ times in 10 minutes",
+            "The unstable-route summary is singular for one character and hidden for none");
 
         var coordinator = new SyncCoordinator(new Configuration());
         assert(coordinator.DiagnosticsText("x", null).StartsWith("XIV Sync Manager x diagnostics"),

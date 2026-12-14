@@ -25,6 +25,10 @@ public sealed partial class SyncCoordinator
     private readonly Dictionary<SyncProvider, PendingConnection> connectionOperations = [];
     private readonly Dictionary<SyncProvider, string> connectionErrors = [];
     private readonly DuplicatePolicy duplicatePolicy = new();
+    private readonly DecisionRecorder replayRecorder = new();
+    private PairSnapshot[] lastRouted = [];
+    private HashSet<string> lastVisible = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> previewCache = new(StringComparer.Ordinal);
     private HashSet<string> automaticPauses = new(StringComparer.Ordinal);
     private DateTime nextRefresh;
     private IEnumerator<string>? refresh;
@@ -117,9 +121,25 @@ public sealed partial class SyncCoordinator
         }
         if (changed) configuration.Save();
         StartupSaved = changed;
+        setupEligible = FirstRunSetup.IsFresh(configuration);
     }
 
     public bool StartupSaved { get; }
+    private readonly bool setupEligible;
+
+    private void RunFirstRunSetup()
+    {
+        if (configuration.SetupVersion >= FirstRunSetup.CurrentVersion
+            || !FirstRunSetup.Apply(configuration, Providers, setupEligible, out var plan)) return;
+        if (plan != null)
+        {
+            duplicatePolicy.ResetSelections();
+            LogAction((SyncProvider?)null, "First-run setup", plan.Message);
+            Plugin.Log.Info("[Setup] {Message}", plan.Message);
+            Plugin.NotifyInfo(plan.Message);
+        }
+        configuration.SaveBackground();
+    }
 
     public void RefreshSoon()
     {
@@ -206,6 +226,7 @@ public sealed partial class SyncCoordinator
             yield return "Combine provider pairs";
         }
         var staged = pairs.ToArray();
+        RunFirstRunSetup();
 
         FinishConnections();
         yield return "Finish connection changes";
@@ -222,7 +243,21 @@ public sealed partial class SyncCoordinator
         foreach (var step in ObserveExternalChangesIncrementally()) yield return step;
         FinishCycles(DateTime.UtcNow);
         yield return "Advance confirmed native cycles";
-        automaticPauses = duplicatePolicy.GetAutomaticPauses(Pairs.Where(p => !p.ZoneSyncOnly).ToArray(), configuration, Providers, visibleCharacters);
+        var routed = Pairs.Where(p => !p.ZoneSyncOnly).ToArray();
+        var providers = Providers;
+        replayRecorder.BeginPass(Stopwatch.GetTimestamp(), duplicatePolicy);
+        automaticPauses = duplicatePolicy.GetAutomaticPauses(routed, configuration, providers, visibleCharacters);
+        foreach (var identity in duplicatePolicy.NewlyStabilized)
+        {
+            var name = Characters.FirstOrDefault(c => c.Identity == identity)?.DisplayName ?? identity;
+            LogAction((SyncProvider?)null, "Stabilized route", $"held on {duplicatePolicy.SelectedProvider(identity)?.DisplayName()} after repeated switching", name);
+            Plugin.NotifyInfo($"{name} kept switching sync, so XSM is holding the current one until the connection settles.");
+        }
+        lastRouted = routed;
+        lastVisible = new(visibleCharacters, StringComparer.Ordinal);
+        previewCache.Clear();
+        predictionCache = null;
+        replayRecorder.Record(Stopwatch.GetTimestamp(), routed, configuration, providers, visibleCharacters, duplicatePolicy, automaticPauses);
         yield return "Select automatic pauses";
 
         if (configuration.AutomaticManagement && configuration.ControlMode == SyncControlMode.Orchestrator)
@@ -848,7 +883,7 @@ public sealed partial class SyncCoordinator
     public string? WhyFor(string identity)
     {
         if (!configuration.AutomaticManagement) return null;
-        lock (SyncRoot) return duplicatePolicy.DecisionFor(identity)?.Explain();
+        lock (SyncRoot) return duplicatePolicy.DecisionFor(identity)?.Explain(duplicatePolicy.IsFlapping(identity));
     }
     public string? ConnectionProgressFor(SyncProvider provider)
     {
@@ -856,250 +891,6 @@ public sealed partial class SyncCoordinator
         return operation.Connect ? "Reconnecting…" : "Disconnecting…";
     }
     public string? ConnectionErrorFor(SyncProvider provider) => connectionErrors.GetValueOrDefault(provider);
-
-    public void SetProviderConnected(SyncProvider provider, bool connected)
-    {
-        lock (SyncRoot)
-        {
-            if (stopping || connectionOperations.ContainsKey(provider)) return;
-            try
-            {
-                var adapter = adapters.First(a => a.Provider == provider);
-                if (connected ? !adapter.Status.CanReconnect : !adapter.Status.CanDisconnect)
-                    throw new InvalidOperationException("Connection controls are unavailable for this sync's current state.");
-                connectionOperations[provider] = new(adapter, adapter.SetConnected(connected), connected,
-                    DateTime.UtcNow.AddSeconds(connected ? 30 : 20));
-                connectionErrors.Remove(provider);
-                Plugin.Log.Info("[Connections] {Action} requested for {Provider}.", connected ? "Reconnect" : "Disconnect", provider.DisplayName());
-                LogAction(provider, connected ? "Reconnect" : "Disconnect", "Requested");
-            }
-            catch (Exception exception) { RecordConnectionError(provider, exception); }
-            RefreshSoon();
-        }
-    }
-
-    private void FinishConnections()
-    {
-        foreach (var (provider, operation) in connectionOperations.ToArray())
-        {
-            if (operation.Task.IsFaulted || operation.Task.IsCanceled)
-            {
-                connectionOperations.Remove(provider);
-                RecordConnectionError(provider, operation.Task.Exception?.GetBaseException()
-                    ?? new OperationCanceledException("The sync plugin canceled the connection request."));
-                continue;
-            }
-            try
-            {
-                if (operation.Task.IsCompleted && operation.Adapter.IsConnectionOpen == operation.Connect)
-                {
-                    connectionOperations.Remove(provider);
-                    connectionErrors.Remove(provider);
-                    Plugin.Log.Info("[Connections] {Provider} confirmed {State}.", provider.DisplayName(), operation.Connect ? "reconnection" : "disconnection");
-                    continue;
-                }
-                if (DateTime.UtcNow < operation.Deadline) continue;
-                if (operation.Task.IsCompleted)
-                {
-                    connectionOperations.Remove(provider);
-                    RecordConnectionError(provider, new TimeoutException(operation.Connect
-                        ? "The sync plugin did not confirm reconnection. Check its server status and account setup."
-                        : "The sync plugin did not confirm disconnection. Check its connection status."));
-                }
-                else if (!connectionErrors.ContainsKey(provider))
-                    RecordConnectionError(provider, new TimeoutException("The connection request is still running. Further connection requests wait for it to finish."));
-            }
-            catch (Exception exception)
-            {
-                // A running native request must finish before another connection request can be submitted.
-                if (operation.Task.IsCompleted) connectionOperations.Remove(provider);
-                if (!connectionErrors.ContainsKey(provider)) RecordConnectionError(provider, exception);
-            }
-        }
-    }
-
-    private void RecordConnectionError(SyncProvider provider, Exception exception)
-    {
-        var cause = ReflectionAccess.Unwrap(exception);
-        connectionErrors[provider] = cause.Message;
-        Plugin.Log.Warning(cause, "[Connections] Could not change the connection for {Provider}.", provider.DisplayName());
-    }
-
-    public void SetKeepFallbackUntilReentry(bool enabled)
-    {
-        pendingReapplications.Clear();
-        configuration.KeepFallbackUntilReentry = enabled;
-        duplicatePolicy.ResetSelections();
-        configuration.Save();
-        RefreshSoon();
-    }
-
-    public void SetStaleIndexRetention(IndexRetention retention)
-    {
-        if (!Enum.IsDefined(retention)) return;
-        configuration.StaleIndexRetention = retention;
-        Plugin.Log.Info("[Configuration] Stale index retention changed to {Retention}.", retention);
-        nextIndexExpiryCheck = DateTime.MinValue;
-        configuration.Save();
-        RefreshSoon();
-    }
-
-    public void SetAutomaticManagement(bool enabled)
-    {
-        pendingReapplications.Clear();
-        Plugin.Log.Info("[Management] Automatic management {State}.", enabled ? "enabled" : "disabled");
-        configuration.AutomaticManagement = enabled;
-        duplicatePolicy.ResetSelections();
-        configuration.Save();
-        RefreshSoon();
-    }
-
-    public void SetControlMode(SyncControlMode mode)
-    {
-        if (configuration.ControlMode == mode) return;
-        pendingReapplications.Clear();
-        configuration.ControlMode = mode;
-        Plugin.Log.Info("[Management] Control mode set to {Mode}.", mode);
-        if (mode == SyncControlMode.Orchestrator)
-        {
-            // Orchestrator does not step back for plugin-side edits; hand suspended pairs back.
-            foreach (var key in configuration.AutomaticExceptions) { errors.Remove(key); ClearRetryState(key); }
-            configuration.AutomaticExceptions.Clear();
-        }
-        duplicatePolicy.ResetSelections();
-        configuration.Save();
-        RefreshSoon();
-    }
-
-    public void SetManualPause(PairSnapshot pair, bool paused)
-    {
-        pendingReapplications.Clear();
-        if (pair.CharacterIdentity != null) duplicatePolicy.ForgetSelection(pair.CharacterIdentity);
-        if (paused) configuration.ManualPauses.Add(pair.Key);
-        else
-        {
-            configuration.ManualPauses.Remove(pair.Key);
-            if (configuration.OwnedPauses.TryGetValue(pair.Key, out var owned)) owned.RestoreRequested = true;
-            if (pair.CharacterIdentity != null) configuration.PreferredProviders[pair.CharacterIdentity] = pair.Provider;
-        }
-        ClearRetryState(pair.Key);
-        configuration.Save();
-        RefreshSoon();
-    }
-
-    internal static string AccountIdentity(PairSnapshot pair) => "account:" + pair.Key;
-
-    private IEnumerable<string> CharacterRouteKeys(DuplicateCharacter character) =>
-        (configuration.DuplicateCharacters.GetValueOrDefault(character.Identity)?.Routes.Keys.AsEnumerable() ?? [])
-            .Concat(character.Pairs.Select(p => p.Key)).Distinct(StringComparer.Ordinal);
-
-    public bool IsCharacterPaused(DuplicateCharacter character) => configuration.CharacterPauses.Contains(character.Identity)
-        || character.Pairs.Any(p => configuration.ManualPauses.Contains(p.Key))
-        || CharacterRouteKeys(character).Any(configuration.ManualPauses.Contains);
-
-    public bool CanResumeCharacter(DuplicateCharacter character)
-    {
-        if (IsCharacterPaused(character)) return true;
-        if (configuration.AutomaticManagement) return false;
-        foreach (var pair in character.Pairs)
-            if (IsRetained(pair.Key)) return true;
-        foreach (var key in CharacterRouteKeys(character))
-            if (IsRetained(key)) return true;
-        return false;
-
-        bool IsRetained(string key) => configuration.OwnedPauses.TryGetValue(key, out var owned)
-            && !owned.RestoreRequested;
-    }
-
-    public void SetCharacterPaused(DuplicateCharacter character, bool paused)
-    {
-        pendingReapplications.Clear();
-        Plugin.Log.Info("[Management] Character {Action} requested across {ProviderCount} identified sync plugins.",
-            paused ? "pause" : "resume", character.Providers.Count);
-        duplicatePolicy.ForgetSelection(character.Identity);
-        var accountOnly = character.Pairs.Count > 0 && character.Pairs.All(p => p.CharacterIdentity == null);
-        if (paused && !accountOnly) configuration.CharacterPauses.Add(character.Identity);
-        else configuration.CharacterPauses.Remove(character.Identity);
-        var keys = CharacterRouteKeys(character)
-            .Concat(configuration.OwnedPauses.Where(entry => entry.Value.CharacterIdentity == character.Identity).Select(entry => entry.Key))
-            .Distinct().ToArray();
-        foreach (var key in keys)
-        {
-            // Migrate old individual choices to the character choice and retry explicitly requested changes.
-            if (accountOnly && paused) configuration.ManualPauses.Add(key);
-            else configuration.ManualPauses.Remove(key);
-            if (paused) configuration.AutomaticExceptions.Remove(key);
-            else if (configuration.OwnedPauses.TryGetValue(key, out var owned)) owned.RestoreRequested = true;
-            ClearRetryState(key);
-        }
-        configuration.Save();
-        RefreshSoon();
-    }
-
-    public void SetPreferred(string identity, SyncProvider? provider)
-    {
-        pendingReapplications.Clear();
-        duplicatePolicy.ForgetSelection(identity);
-        if (provider == null) configuration.PreferredProviders.Remove(identity);
-        else configuration.PreferredProviders[identity] = provider.Value;
-        configuration.Save();
-        RefreshSoon();
-    }
-
-    public void UseAutomaticRules(PairSnapshot pair)
-    {
-        configuration.AutomaticExceptions.Remove(pair.Key);
-        ClearRetryState(pair.Key);
-        configuration.Save();
-        RefreshSoon();
-    }
-
-    public void ClearCache()
-    {
-        lock (SyncRoot)
-        {
-            // Keep restoration records and running requests until the sync confirms release.
-            // Service priority and preferred sync choices are preferences, not cached observations.
-            foreach (var owned in configuration.OwnedPauses.Values) owned.RestoreRequested = true;
-            configuration.ObservedCharacters.Clear();
-            configuration.DuplicateCharacters.Clear();
-            configuration.CharacterIndexActivity.Clear();
-            onlineIndexedCharacters.Clear();
-            indexedIdentities = null;
-            sections.Clear();
-            indexActivityDirty = false;
-            indexSaveDue = false;
-            configuration.ManualPauses.Clear();
-            configuration.CharacterPauses.Clear();
-            configuration.AutomaticExceptions.Clear();
-            errors.Clear();
-            retryFailures.Clear();
-            retryDirections.Clear();
-            stalledOperations.Clear();
-            pendingReapplications.Clear();
-            profileErrors.Clear();
-            queuedMedia.Clear();
-            mediaErrors.Clear();
-            audioHistory.Clear();
-            connectionErrors.Clear();
-            retryAfter.Clear();
-            automaticPauses.Clear();
-            duplicatePolicy.ResetSelections();
-            configuration.Save();
-            RefreshSoon();
-        }
-    }
-
-    public void MovePriority(int index, int offset)
-    {
-        var target = index + offset;
-        if (target < 0 || target >= configuration.Priority.Count) return;
-        pendingReapplications.Clear();
-        (configuration.Priority[index], configuration.Priority[target]) = (configuration.Priority[target], configuration.Priority[index]);
-        duplicatePolicy.ResetSelections();
-        configuration.Save();
-        RefreshSoon();
-    }
 
     internal async Task StopAsync()
     {

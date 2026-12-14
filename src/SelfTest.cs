@@ -13,7 +13,8 @@ public sealed record SelfTestCheck(SyncProvider? Provider, string Name, SelfTest
 internal static class SelfTest
 {
     internal static IReadOnlyList<SelfTestCheck> Evaluate(IReadOnlyList<ProviderStatus> providers,
-        IReadOnlyList<PairSnapshot> pairs, int unresolvedPauses, int duplicateCharacters, Func<PairSnapshot, bool> retrying)
+        IReadOnlyList<PairSnapshot> pairs, int unresolvedPauses, int duplicateCharacters, Func<PairSnapshot, bool> retrying,
+        Func<SyncProvider, IReadOnlyList<ContractGap>?>? contracts = null)
     {
         var checks = new List<SelfTestCheck>();
         foreach (var status in providers)
@@ -25,6 +26,10 @@ internal static class SelfTest
                 continue;
             }
             checks.Add(new(provider, "Installed and loaded", SelfTestResult.Pass, status.Description));
+            if (contracts?.Invoke(provider) is { } gaps)
+                checks.Add(new(provider, "Plugin API contract",
+                    gaps.Any(g => g.Required) ? SelfTestResult.Fail : gaps.Count > 0 ? SelfTestResult.Warn : SelfTestResult.Pass,
+                    gaps.Count == 0 ? "Every member XSM uses is present." : string.Join("; ", gaps)));
             checks.Add(new(provider, "Connected", status.Connected ? SelfTestResult.Pass : SelfTestResult.Warn,
                 status.Connected ? "Connected to its server." : "Not connected; pause and media changes wait for a connection."));
 

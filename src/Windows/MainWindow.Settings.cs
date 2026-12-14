@@ -85,6 +85,15 @@ public sealed partial class MainWindow
             plugin.Coordinator.SetKeepFallbackUntilReentry(keepFallback);
         ImGui.TextWrapped("When a sync reconnects, keep the working fallback until the character leaves Nearby and returns. Off switches back to the preferred sync as soon as it is available.");
         ImGui.Spacing();
+        var stabilize = plugin.Configuration.StabilizeUnstableRoutes;
+        if (BoldCheckbox("Hold unstable routes", ref stabilize))
+        {
+            plugin.Configuration.StabilizeUnstableRoutes = stabilize;
+            plugin.Configuration.Save();
+            plugin.Coordinator.RefreshSoon();
+        }
+        ImGui.TextWrapped("If a character switches sync 3+ times in 10 minutes, keep the current sync until things settle, and show a notice. Off follows every reconnect.");
+        ImGui.Spacing();
         var restorePauses = plugin.Configuration.RestorePausesOnUnload;
         if (BoldCheckbox("Resume all paused syncs when XSM is disabled or updated", ref restorePauses))
         {
