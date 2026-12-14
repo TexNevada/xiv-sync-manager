@@ -26,6 +26,7 @@ SyncshellChecks.Run(Assert);
 DiagnosticsChecks.Run(Assert);
 ControlModeChecks.Run(Assert);
 WhyChecks.Run(Assert);
+HealthChecks.Run(Assert);
 foreach (var restoreOnUnload in new[] { false, true })
 {
     TestEnvironment.Reset();

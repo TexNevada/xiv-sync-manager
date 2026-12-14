@@ -53,6 +53,7 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
             yield break;
         }
 
+        var version = exposed.Version?.ToString();
         var integrations = new IntegrationReport([], "Plugin checks are unavailable. Check this sync's own settings.");
         var vram = VramUsage.Unavailable("VRAM statistics are unavailable.");
         object? loaded = null;
@@ -75,7 +76,7 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
             var canReconnect = TryGetConnectionControl(out var reconnectError);
             Status = new()
             {
-                Provider = Provider, Available = true, LocalHolds = LocalHolds, Description = "Disconnected",
+                Provider = Provider, Available = true, LocalHolds = LocalHolds, Description = "Disconnected", PluginVersion = version,
                 CanReconnect = canReconnect, ConnectionUnavailableReason = reconnectError,
                 Integrations = integrations,
                 Vram = VramUsage.Unavailable("Disconnected; no current visible-player statistics."),
@@ -115,7 +116,7 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
             Connected = false;
             Status = new()
             {
-                Provider = Provider,
+                Provider = Provider, PluginVersion = version, AdapterFailed = true,
                 Description = $"Integration unavailable: {ReflectionAccess.Unwrap(failure).Message}",
                 Integrations = integrations,
                 Vram = vram,
@@ -125,7 +126,7 @@ internal sealed class ReflectionSyncAdapter(SyncProvider provider)
         var canDisconnect = TryGetConnectionControl(out var disconnectError);
         Status = new()
         {
-            Provider = Provider, Connected = true, Available = true, LocalHolds = LocalHolds,
+            Provider = Provider, Connected = true, Available = true, LocalHolds = LocalHolds, PluginVersion = version,
             Description = "Connected", CanDisconnect = canDisconnect, ConnectionUnavailableReason = disconnectError,
             Integrations = integrations, Vram = vram,
         };

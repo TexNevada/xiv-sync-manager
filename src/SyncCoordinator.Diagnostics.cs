@@ -97,6 +97,16 @@ public sealed partial class SyncCoordinator
         }
     }
 
+    public IReadOnlyList<SyncHealth> Health()
+    {
+        lock (SyncRoot) return HealthReport.Build(Providers, Pairs, IsRetrying, ErrorFor, ActionLog);
+    }
+
+    public string DiagnosticsText(string pluginVersion, IReadOnlyList<SelfTestCheck>? selfTest)
+    {
+        lock (SyncRoot) return HealthReport.Format(Health(), pluginVersion, DateTime.Now, selfTest, ActionLogText());
+    }
+
     // Countdown for the UI. Null when the pair has no scheduled retry.
     public string? RetryStatusFor(PairSnapshot pair) => RetryStatus(pair.Key, DateTime.UtcNow);
 

@@ -121,6 +121,7 @@ namespace CoordinatorTests
         public string InternalName { get; } = name;
         public string Name => InternalName;
         public bool IsLoaded => true;
+        public Version Version { get; set; } = new(1, 2, 3, 4);
     }
     internal sealed class Environment
     {

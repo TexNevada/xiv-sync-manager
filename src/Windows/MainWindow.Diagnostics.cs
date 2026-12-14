@@ -17,10 +17,60 @@ public sealed partial class MainWindow
         OpenSettings();
     }
 
+    private void DrawHealth(SyncCoordinator coordinator)
+    {
+        ImGui.TextUnformatted("Sync health");
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Copy diagnostics"))
+            ImGui.SetClipboardText(coordinator.DiagnosticsText(
+                typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "unknown", selfTestResults));
+        Tooltip("Copies sync versions, connection and adapter state, retries, last errors, the latest self-test and the action log. Paste it into a bug report.");
+        using var table = ImRaii.Table("syncHealth", 6, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp);
+        if (!table.Success) return;
+        ImGui.TableSetupColumn("Sync", ImGuiTableColumnFlags.WidthStretch, 2);
+        ImGui.TableSetupColumn("Version");
+        ImGui.TableSetupColumn("Connection");
+        ImGui.TableSetupColumn("Adapter");
+        ImGui.TableSetupColumn("Retries");
+        ImGui.TableSetupColumn("Last error", ImGuiTableColumnFlags.WidthStretch, 3);
+        ImGui.TableHeadersRow();
+        foreach (var sync in coordinator.Health())
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            if (sync.Healthy) ImGui.TextColored(Palette.GoodText, sync.Provider.DisplayName());
+            else ImGui.TextUnformatted(sync.Provider.DisplayName());
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(sync.PluginVersion ?? "-");
+            ImGui.TableNextColumn();
+            if (sync.Adapter == AdapterHealth.NotLoaded) ImGui.TextDisabled("Not loaded");
+            else if (sync.Connected) ImGui.TextColored(Palette.GoodText, "Connected");
+            else ImGui.TextColored(Palette.WarnText, "Disconnected");
+            ImGui.TableNextColumn();
+            if (sync.Adapter == AdapterHealth.Incompatible) ImGui.TextColored(Palette.BadText, sync.AdapterLabel);
+            else if (sync.Adapter == AdapterHealth.Compatible) ImGui.TextColored(Palette.GoodText, sync.AdapterLabel);
+            else ImGui.TextDisabled(sync.AdapterLabel);
+            Tooltip(sync.Status);
+            ImGui.TableNextColumn();
+            if (sync.PendingRetries > 0) ImGui.TextColored(Palette.WarnText, sync.PendingRetries.ToString());
+            else ImGui.TextUnformatted("0");
+            ImGui.TableNextColumn();
+            if (sync.LastError == null) ImGui.TextDisabled("None");
+            else
+            {
+                var text = sync.LastErrorAt is { } at ? $"{at:HH:mm:ss} {sync.LastError}" : sync.LastError;
+                ImGui.TextColored(Palette.BadText, text.Length > 60 ? text[..57] + "..." : text);
+                Tooltip(text);
+            }
+        }
+    }
+
     private void DrawDiagnostics()
     {
         var coordinator = plugin.Coordinator;
         SettingsHeading("Diagnostics");
+        DrawHealth(coordinator);
+        ImGui.Spacing();
 
         if (ImGui.Button("Run self-test")) selfTestResults = coordinator.RunSelfTest();
         Tooltip("Read-only check of what each sync reports: connection, integrations, pairs, media, profiles and retries. Nothing is paused or changed. Also available as /xsm selftest.");

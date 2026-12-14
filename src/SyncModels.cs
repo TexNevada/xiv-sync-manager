@@ -84,6 +84,9 @@ public sealed class ProviderStatus
     public bool CanDisconnect { get; init; }
     public bool CanReconnect { get; init; }
     public string ConnectionUnavailableReason { get; init; } = string.Empty;
+    public string? PluginVersion { get; init; }
+    // The sync loaded but XSM's reflection adapter could not bind to it (usually a sync update).
+    public bool AdapterFailed { get; init; }
     public IntegrationReport Integrations { get; init; } = new([], "Fetching data.", Pending: true);
     public VramUsage Vram { get; init; } = VramUsage.Unavailable("Waiting for the first check.");
 }
