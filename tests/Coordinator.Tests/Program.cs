@@ -29,6 +29,7 @@ WhyChecks.Run(Assert);
 HealthChecks.Run(Assert);
 EngineClockChecks.Run(Assert);
 EngineSeamChecks.Run(Assert);
+ReplayChecks.Run(Assert);
 foreach (var restoreOnUnload in new[] { false, true })
 {
     TestEnvironment.Reset();

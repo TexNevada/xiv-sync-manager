@@ -25,6 +25,16 @@ public sealed partial class MainWindow
             ImGui.SetClipboardText(coordinator.DiagnosticsText(
                 typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "unknown", selfTestResults));
         Tooltip("Copies sync versions, connection and adapter state, retries, last errors, the latest self-test and the action log. Paste it into a bug report.");
+        ImGui.SameLine();
+        var recording = coordinator.ReplayRecording;
+        if (ImGui.Checkbox($"Record decisions ({coordinator.ReplayFrames})", ref recording)) coordinator.ReplayRecording = recording;
+        Tooltip("Records what the route engine saw and decided, so a bug can be replayed exactly. Off by default; turning it off clears the recording.");
+        if (coordinator.ReplayFrames > 0)
+        {
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Copy replay")) ImGui.SetClipboardText(coordinator.ReplayLogText());
+            Tooltip("Copies the recording as JSON. Names and IDs are replaced with placeholders.");
+        }
         if (HealthReport.UnstableSummary(coordinator.UnstableRoutes) is { } unstable)
         {
             ImGui.TextColored(Palette.WarnText, $"Unstable routes: {unstable}");

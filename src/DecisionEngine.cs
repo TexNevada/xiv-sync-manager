@@ -5,11 +5,16 @@ using System.Linq;
 
 namespace XivSyncManager;
 
+public sealed record EngineState(Dictionary<string, SyncProvider> Selected, Dictionary<string, SyncProvider> FallbackFrom,
+    List<string> Pinned, List<string> Departed, List<string> PreviousPauses, Dictionary<SyncProvider, double> DisconnectedSinceMs,
+    Dictionary<string, List<double>> RouteChangesMs);
+
 // Pure route-selection engine: no reflection, no game state, injectable clock.
 internal sealed class DuplicatePolicy
 {
     private readonly Dictionary<string, SyncProvider> fallbackFrom = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SelectionDecision> decisions = new(StringComparer.Ordinal);
+    internal IReadOnlyDictionary<string, SelectionDecision> Decisions => decisions;
     internal SelectionDecision? DecisionFor(string identity) =>
         decisions.TryGetValue(identity, out var decision) ? decision : null;
 
@@ -63,6 +68,30 @@ internal sealed class DuplicatePolicy
     internal bool IsKeepingFallback(string identity) => pinnedFallbacks.Contains(identity);
     internal SyncProvider? SelectedProvider(string identity) =>
         selectedProviders.TryGetValue(identity, out var provider) ? provider : null;
+
+    // Times are milliseconds relative to `origin`, so a replay can rebase them onto its own clock.
+    internal EngineState ExportState(long origin)
+    {
+        double Ms(long t) => (t - origin) * 1000.0 / Stopwatch.Frequency;
+        return new(new(selectedProviders, StringComparer.Ordinal), new(fallbackFrom, StringComparer.Ordinal),
+            [.. pinnedFallbacks.Order(StringComparer.Ordinal)], [.. departedFallbacks.Order(StringComparer.Ordinal)],
+            [.. previousPauses.Order(StringComparer.Ordinal)], disconnectedSince.ToDictionary(e => e.Key, e => Ms(e.Value)),
+            routeChanges.ToDictionary(e => e.Key, e => e.Value.Select(Ms).ToList(), StringComparer.Ordinal));
+    }
+
+    internal void ImportState(EngineState state)
+    {
+        long Ticks(double ms) => (long)(ms * Stopwatch.Frequency / 1000.0);
+        ResetSelections();
+        foreach (var (k, v) in state.Selected) selectedProviders[k] = v;
+        foreach (var (k, v) in state.FallbackFrom) fallbackFrom[k] = v;
+        pinnedFallbacks.UnionWith(state.Pinned);
+        departedFallbacks.UnionWith(state.Departed);
+        previousPauses = new(state.PreviousPauses, StringComparer.Ordinal);
+        disconnectedSince.Clear();
+        foreach (var (k, v) in state.DisconnectedSinceMs) disconnectedSince[k] = Ticks(v);
+        foreach (var (k, v) in state.RouteChangesMs) routeChanges[k] = new(v.Select(Ticks));
+    }
 
     internal void ForgetSelection(string identity)
     {

@@ -23,6 +23,8 @@ public sealed class Configuration : IPluginConfiguration
     public SyncControlMode ControlMode { get; set; } = SyncControlMode.Interface;
     public bool RestorePausesOnUnload { get; set; }
     public bool KeepFallbackUntilReentry { get; set; } = true;
+    // Hold the current route while it is flapping instead of following every reconnect.
+    public bool StabilizeUnstableRoutes { get; set; } = true;
     public bool ShowIntegrationInfo { get; set; } = true;
     public const bool DefaultHideReadyIntegrationInfo = true;
     public bool HideReadyIntegrationInfo { get; set; } = DefaultHideReadyIntegrationInfo;

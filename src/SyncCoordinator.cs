@@ -25,6 +25,7 @@ public sealed partial class SyncCoordinator
     private readonly Dictionary<SyncProvider, PendingConnection> connectionOperations = [];
     private readonly Dictionary<SyncProvider, string> connectionErrors = [];
     private readonly DuplicatePolicy duplicatePolicy = new();
+    private readonly DecisionRecorder replayRecorder = new();
     private HashSet<string> automaticPauses = new(StringComparer.Ordinal);
     private DateTime nextRefresh;
     private IEnumerator<string>? refresh;
@@ -222,7 +223,11 @@ public sealed partial class SyncCoordinator
         foreach (var step in ObserveExternalChangesIncrementally()) yield return step;
         FinishCycles(DateTime.UtcNow);
         yield return "Advance confirmed native cycles";
-        automaticPauses = duplicatePolicy.GetAutomaticPauses(Pairs.Where(p => !p.ZoneSyncOnly).ToArray(), configuration, Providers, visibleCharacters);
+        var routed = Pairs.Where(p => !p.ZoneSyncOnly).ToArray();
+        var providers = Providers;
+        replayRecorder.BeginPass(Stopwatch.GetTimestamp(), duplicatePolicy);
+        automaticPauses = duplicatePolicy.GetAutomaticPauses(routed, configuration, providers, visibleCharacters);
+        replayRecorder.Record(Stopwatch.GetTimestamp(), routed, configuration, providers, visibleCharacters, duplicatePolicy, automaticPauses);
         yield return "Select automatic pauses";
 
         if (configuration.AutomaticManagement && configuration.ControlMode == SyncControlMode.Orchestrator)

@@ -112,6 +112,23 @@ public sealed partial class SyncCoordinator
         get { lock (SyncRoot) return configuration.AutomaticManagement ? duplicatePolicy.FlappingCount : 0; }
     }
 
+    public bool ReplayRecording
+    {
+        get { lock (SyncRoot) return replayRecorder.Enabled; }
+        set { lock (SyncRoot) { replayRecorder.Enabled = value; if (!value) replayRecorder.Clear(); } }
+    }
+
+    public int ReplayFrames
+    {
+        get { lock (SyncRoot) return replayRecorder.Count; }
+    }
+
+    // Anonymized, so it can be shared in a bug report.
+    public string ReplayLogText()
+    {
+        lock (SyncRoot) return DecisionReplay.Serialize(DecisionReplay.Anonymize(replayRecorder.Frames));
+    }
+
     // Countdown for the UI. Null when the pair has no scheduled retry.
     public string? RetryStatusFor(PairSnapshot pair) => RetryStatus(pair.Key, DateTime.UtcNow);
 
