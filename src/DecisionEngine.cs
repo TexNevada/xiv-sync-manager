@@ -7,7 +7,10 @@ namespace XivSyncManager;
 
 public sealed record EngineState(Dictionary<string, SyncProvider> Selected, Dictionary<string, SyncProvider> FallbackFrom,
     List<string> Pinned, List<string> Departed, List<string> PreviousPauses, Dictionary<SyncProvider, double> DisconnectedSinceMs,
-    Dictionary<string, List<double>> RouteChangesMs);
+    Dictionary<string, List<double>> RouteChangesMs)
+{
+    public Dictionary<string, double> OtherPausedSinceMs { get; init; } = new(StringComparer.Ordinal);
+}
 
 // Pure route-selection engine: no reflection, no game state, injectable clock.
 internal sealed class DuplicatePolicy
@@ -63,6 +66,8 @@ internal sealed class DuplicatePolicy
         if (empty != null) foreach (var identity in empty) routeChanges.Remove(identity);
     }
     private readonly Dictionary<SyncProvider, long> disconnectedSince = [];
+    private Dictionary<string, long> otherPausedSince = new(StringComparer.Ordinal);
+    private Dictionary<string, long> nextOtherPausedSince = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SyncProvider> selectedProviders = new(StringComparer.Ordinal);
     private readonly HashSet<string> waitingForReconnect = new(StringComparer.Ordinal);
     private readonly HashSet<string> pinnedFallbacks = new(StringComparer.Ordinal);
@@ -88,7 +93,10 @@ internal sealed class DuplicatePolicy
         return new(new(selectedProviders, StringComparer.Ordinal), new(fallbackFrom, StringComparer.Ordinal),
             [.. pinnedFallbacks.Order(StringComparer.Ordinal)], [.. departedFallbacks.Order(StringComparer.Ordinal)],
             [.. previousPauses.Order(StringComparer.Ordinal)], disconnectedSince.ToDictionary(e => e.Key, e => Ms(e.Value)),
-            routeChanges.ToDictionary(e => e.Key, e => e.Value.Select(Ms).ToList(), StringComparer.Ordinal));
+            routeChanges.ToDictionary(e => e.Key, e => e.Value.Select(Ms).ToList(), StringComparer.Ordinal))
+        {
+            OtherPausedSinceMs = otherPausedSince.ToDictionary(e => e.Key, e => Ms(e.Value), StringComparer.Ordinal),
+        };
     }
 
     internal void ImportState(EngineState state)
@@ -103,6 +111,8 @@ internal sealed class DuplicatePolicy
         disconnectedSince.Clear();
         foreach (var (k, v) in state.DisconnectedSinceMs) disconnectedSince[k] = Ticks(v);
         foreach (var (k, v) in state.RouteChangesMs) routeChanges[k] = new(v.Select(Ticks));
+        otherPausedSince.Clear();
+        foreach (var (k, v) in state.OtherPausedSinceMs) otherPausedSince[k] = Ticks(v);
     }
 
     internal void ForgetSelection(string identity)
@@ -248,7 +258,7 @@ internal sealed class DuplicatePolicy
             var candidates = 0;
             foreach (var p in group)
             {
-                if (!(p.IsConnected && !p.OtherPaused && !p.ExternalHold
+                if (!(p.IsConnected && (!p.OtherPaused || HoldsAsLeader(p)) && !p.ExternalHold
                     && !configuration.IsManuallyPaused(p)
                     && !configuration.AutomaticExceptions.Contains(p.Key)
                     && (p.Online || p.Visible || (visibleCharacters.Contains(identity) && IsRestorable(p)))
@@ -279,7 +289,8 @@ internal sealed class DuplicatePolicy
                 if (!visibleCharacters.Contains(identity)) departedFallbacks.Add(identity);
             }
             decisions[identity] = new(
-                selectedDisconnected && winner.Provider != selected ? SelectionReason.FailedOver
+                winner.OtherPaused ? SelectionReason.Leading
+                : selectedDisconnected && winner.Provider != selected ? SelectionReason.FailedOver
                     : winnerRank == -2 && stabilizing ? SelectionReason.Stabilized
                     : winnerRank == -2 ? SelectionReason.KeptFallback
                     : winnerRank == -1 ? SelectionReason.Preferred
@@ -307,7 +318,19 @@ internal sealed class DuplicatePolicy
             }
         }
         previousPauses = desired;
+        (otherPausedSince, nextOtherPausedSince) = (nextOtherPausedSince, otherPausedSince);
+        nextOtherPausedSince.Clear();
         return desired;
+
+        // Two XSM users with opposite priorities would otherwise pause each other's choice forever.
+        // The leader keeps its route for the grace window; the follower yields at once, so they converge.
+        bool HoldsAsLeader(PairSnapshot p)
+        {
+            var since = otherPausedSince.TryGetValue(p.Key, out var seen) ? seen : now;
+            nextOtherPausedSince[p.Key] = since;
+            return p.LeadsPeer && selectedProviders.TryGetValue(p.CharacterIdentity ?? "", out var current) && current == p.Provider
+                && Stopwatch.GetElapsedTime(since, now) <= DisconnectGrace;
+        }
 
         bool IsRestorable(PairSnapshot pair) => configuration.OwnedPauses.TryGetValue(pair.Key, out var owned)
             && owned.LocalHold == pair.UsesLocalHolds && (!owned.LocalHold || pair.ManagerHeld);

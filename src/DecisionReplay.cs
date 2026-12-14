@@ -8,7 +8,11 @@ using System.Text.Json.Serialization;
 namespace XivSyncManager;
 
 public sealed record ReplayPair(SyncProvider Provider, string Key, string Identity, bool Online, bool Visible,
-    bool OwnPaused, bool OtherPaused, bool ExternalHold, bool ManagerHeld, bool ZoneSyncOnly, bool Connected, bool LocalHolds);
+    bool OwnPaused, bool OtherPaused, bool ExternalHold, bool ManagerHeld, bool ZoneSyncOnly, bool Connected, bool LocalHolds)
+{
+    // Recorded as a flag, so anonymized UIDs cannot change who leads.
+    public bool Leads { get; init; }
+}
 
 public sealed record ReplayOwnedPause(string CharacterIdentity, bool LocalHold, bool NativeCycle, bool RestoreRequested);
 
@@ -90,7 +94,7 @@ internal sealed class DecisionRecorder(int capacity = 600)
         var frame = new ReplayFrame(Stopwatch.GetElapsedTime(origin.Value, timestamp).TotalMilliseconds,
             providers.ToDictionary(p => p.Provider, p => p.Connected),
             [.. pairs.Select(p => new ReplayPair(p.Provider, p.Key, p.CharacterIdentity ?? "", p.Online, p.Visible, p.OwnPaused,
-                p.OtherPaused, p.ExternalHold, p.ManagerHeld, p.ZoneSyncOnly, p.IsConnected, p.UsesLocalHolds))],
+                p.OtherPaused, p.ExternalHold, p.ManagerHeld, p.ZoneSyncOnly, p.IsConnected, p.UsesLocalHolds) { Leads = p.LeadsPeer })],
             [.. visible.Order(StringComparer.Ordinal)], ReplaySettings.From(configuration),
             Snapshot(policy), [.. pauses.Order(StringComparer.Ordinal)]) { Before = before };
         before = null;
@@ -147,6 +151,7 @@ public static class DecisionReplay
                 FallbackFrom = b.FallbackFrom.ToDictionary(e => Id(e.Key), e => e.Value, StringComparer.Ordinal),
                 Pinned = [.. b.Pinned.Select(Id)], Departed = [.. b.Departed.Select(Id)],
                 PreviousPauses = [.. b.PreviousPauses.Select(Key)],
+                OtherPausedSinceMs = b.OtherPausedSinceMs.ToDictionary(e => Key(e.Key), e => e.Value, StringComparer.Ordinal),
                 RouteChangesMs = b.RouteChangesMs.ToDictionary(e => Id(e.Key), e => e.Value, StringComparer.Ordinal),
             },
             Settings = f.Settings with
@@ -166,7 +171,7 @@ public static class DecisionReplay
         Provider = p.Provider, Key = p.Key, Uid = p.Key, Label = p.Identity, Ident = p.Key,
         CharacterIdentity = p.Identity.Length == 0 ? null : p.Identity, Online = p.Online, Visible = p.Visible,
         OwnPaused = p.OwnPaused, OtherPaused = p.OtherPaused, ExternalHold = p.ExternalHold, ManagerHeld = p.ManagerHeld,
-        ZoneSyncOnly = p.ZoneSyncOnly, Permissions = "", PauseReason = "", RouteConnected = p.Connected, RouteLocalHolds = p.LocalHolds,
+        ZoneSyncOnly = p.ZoneSyncOnly, Permissions = "", PauseReason = "", RouteConnected = p.Connected, RouteLocalHolds = p.LocalHolds, RouteLeads = p.Leads,
     };
 
     // Feeds every frame through a fresh engine. `settings` lets callers ask "what if" with different preferences.

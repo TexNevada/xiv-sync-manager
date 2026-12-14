@@ -50,6 +50,10 @@ public sealed class PairSnapshot
     internal bool? RouteConnected { get; init; }
     internal bool? RouteLocalHolds { get; init; }
     internal bool IsConnected => RouteConnected ?? Adapter.Connected;
+    // Our own account UID on this sync. Both XSM users compare the same two UIDs, so they agree on who leads.
+    public string? LocalUid { get; init; }
+    internal bool? RouteLeads { get; init; }
+    internal bool LeadsPeer => RouteLeads ?? (!string.IsNullOrEmpty(LocalUid) && string.CompareOrdinal(LocalUid, Uid) < 0);
     internal bool UsesLocalHolds => RouteLocalHolds ?? Adapter.LocalHolds;
 }
 
@@ -137,7 +141,7 @@ public sealed record DuplicateCharacter(string Identity, string DisplayName, boo
     public bool Priority => Pairs.Any(p => p.DirectPair || p.PreferredPermissions);
 }
 
-public enum SelectionReason { Cycling, WaitingForReconnect, KeptFallback, FailedOver, Preferred, Priority, OnlyRoute, NoUsableRoute, Stabilized }
+public enum SelectionReason { Cycling, WaitingForReconnect, KeptFallback, FailedOver, Preferred, Priority, OnlyRoute, NoUsableRoute, Stabilized, Leading }
 
 public readonly record struct SelectionDecision(SelectionReason Reason, SyncProvider? Provider, SyncProvider? Previous, int Candidates)
 {
@@ -154,6 +158,8 @@ public readonly record struct SelectionDecision(SelectionReason Reason, SyncProv
             $"Active on {Name(Provider)} because {Name(Previous)} was offline for more than 5s.",
         SelectionReason.Stabilized =>
             $"Held on {Name(Provider)}: this route switched 3+ times in 10 minutes, so XSM stopped following reconnects until it settles.",
+        SelectionReason.Leading =>
+            $"Holding {Name(Provider)}: the other player's sync manager paused it. Your account leads this pair, so their side switches to match.",
         SelectionReason.Preferred => $"Active on {Name(Provider)} because it is this character's preferred sync.",
         SelectionReason.Priority =>
             $"Active on {Name(Provider)} because it ranks highest in the sync priority among {Candidates} usable routes.",
