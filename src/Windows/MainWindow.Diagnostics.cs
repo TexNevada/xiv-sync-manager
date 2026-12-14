@@ -25,6 +25,11 @@ public sealed partial class MainWindow
             ImGui.SetClipboardText(coordinator.DiagnosticsText(
                 typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "unknown", selfTestResults));
         Tooltip("Copies sync versions, connection and adapter state, retries, last errors, the latest self-test and the action log. Paste it into a bug report.");
+        if (HealthReport.UnstableSummary(coordinator.UnstableRoutes) is { } unstable)
+        {
+            ImGui.TextColored(Palette.WarnText, $"Unstable routes: {unstable}");
+            Tooltip("These characters keep bouncing between syncs, usually because a sync keeps dropping. Hover a character's status for details. Turning on \"Keep fallback sync until player returns\" in Settings stops the bouncing.");
+        }
         using var table = ImRaii.Table("syncHealth", 6, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp);
         if (!table.Success) return;
         ImGui.TableSetupColumn("Sync", ImGuiTableColumnFlags.WidthStretch, 2);

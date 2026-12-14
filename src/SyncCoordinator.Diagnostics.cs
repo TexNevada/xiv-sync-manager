@@ -104,7 +104,12 @@ public sealed partial class SyncCoordinator
 
     public string DiagnosticsText(string pluginVersion, IReadOnlyList<SelfTestCheck>? selfTest)
     {
-        lock (SyncRoot) return HealthReport.Format(Health(), pluginVersion, DateTime.Now, selfTest, ActionLogText());
+        lock (SyncRoot) return HealthReport.Format(Health(), pluginVersion, DateTime.Now, selfTest, ActionLogText(), UnstableRoutes);
+    }
+
+    public int UnstableRoutes
+    {
+        get { lock (SyncRoot) return configuration.AutomaticManagement ? duplicatePolicy.FlappingCount : 0; }
     }
 
     // Countdown for the UI. Null when the pair has no scheduled retry.

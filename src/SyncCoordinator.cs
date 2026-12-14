@@ -848,7 +848,7 @@ public sealed partial class SyncCoordinator
     public string? WhyFor(string identity)
     {
         if (!configuration.AutomaticManagement) return null;
-        lock (SyncRoot) return duplicatePolicy.DecisionFor(identity)?.Explain();
+        lock (SyncRoot) return duplicatePolicy.DecisionFor(identity)?.Explain(duplicatePolicy.IsFlapping(identity));
     }
     public string? ConnectionProgressFor(SyncProvider provider)
     {

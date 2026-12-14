@@ -136,7 +136,9 @@ public enum SelectionReason { Cycling, WaitingForReconnect, KeptFallback, Failed
 
 public readonly record struct SelectionDecision(SelectionReason Reason, SyncProvider? Provider, SyncProvider? Previous, int Candidates)
 {
-    public string Explain() => Reason switch
+    public string Explain(bool unstable = false) => unstable
+        ? $"{Explain()} This route has switched 3+ times in 10 minutes and may drop again."
+        : Reason switch
     {
         SelectionReason.Cycling => "A sync is being cycled on request; backups stay paused until it finishes.",
         SelectionReason.WaitingForReconnect =>
@@ -163,6 +165,42 @@ internal sealed class DuplicatePolicy
         decisions.TryGetValue(identity, out var decision) ? decision : null;
 
     private static readonly TimeSpan DisconnectGrace = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan FlapWindow = TimeSpan.FromMinutes(10);
+    private const int FlapThreshold = 3;
+    private readonly Func<long> clock;
+    private readonly Dictionary<string, Queue<long>> routeChanges = new(StringComparer.Ordinal);
+
+    internal DuplicatePolicy() : this(Stopwatch.GetTimestamp) { }
+    internal DuplicatePolicy(Func<long> clock) => this.clock = clock;
+
+    internal int RouteChanges(string identity) => routeChanges.TryGetValue(identity, out var changes) ? changes.Count : 0;
+    internal bool IsFlapping(string identity) => RouteChanges(identity) >= FlapThreshold;
+    internal int FlappingCount
+    {
+        get
+        {
+            var count = 0;
+            foreach (var changes in routeChanges.Values) if (changes.Count >= FlapThreshold) count++;
+            return count;
+        }
+    }
+
+    private void RecordRouteChange(string identity, long now)
+    {
+        if (!routeChanges.TryGetValue(identity, out var changes)) routeChanges[identity] = changes = new();
+        changes.Enqueue(now);
+    }
+
+    private void AgeRouteChanges(long now)
+    {
+        List<string>? empty = null;
+        foreach (var (identity, changes) in routeChanges)
+        {
+            while (changes.Count > 0 && Stopwatch.GetElapsedTime(changes.Peek(), now) > FlapWindow) changes.Dequeue();
+            if (changes.Count == 0) (empty ??= []).Add(identity);
+        }
+        if (empty != null) foreach (var identity in empty) routeChanges.Remove(identity);
+    }
     private readonly Dictionary<SyncProvider, long> disconnectedSince = [];
     private readonly Dictionary<string, SyncProvider> selectedProviders = new(StringComparer.Ordinal);
     private readonly HashSet<string> waitingForReconnect = new(StringComparer.Ordinal);
@@ -182,6 +220,7 @@ internal sealed class DuplicatePolicy
         selectedProviders.Remove(identity);
         fallbackFrom.Remove(identity);
         decisions.Remove(identity);
+        routeChanges.Remove(identity);
         waitingForReconnect.Remove(identity);
         pinnedFallbacks.Remove(identity);
         departedFallbacks.Remove(identity);
@@ -192,6 +231,7 @@ internal sealed class DuplicatePolicy
         selectedProviders.Clear();
         fallbackFrom.Clear();
         decisions.Clear();
+        routeChanges.Clear();
         waitingForReconnect.Clear();
         pinnedFallbacks.Clear();
         departedFallbacks.Clear();
@@ -202,7 +242,8 @@ internal sealed class DuplicatePolicy
         IReadOnlyList<ProviderStatus> providers, IReadOnlySet<string> visibleCharacters)
     {
         var desired = new HashSet<string>(previousPauses.Count, StringComparer.Ordinal);
-        var now = Stopwatch.GetTimestamp();
+        var now = clock();
+        if (routeChanges.Count > 0) AgeRouteChanges(now);
         connected.Clear();
         foreach (var provider in providers)
         {
@@ -341,6 +382,7 @@ internal sealed class DuplicatePolicy
                     : candidates == 1 ? SelectionReason.OnlyRoute : SelectionReason.Priority,
                 winner.Provider, winnerRank == -2 ? fallbackFrom.GetValueOrDefault(identity) : hasSelection ? selected : null, candidates);
             if (selectedDisconnected && winner.Provider != selected) fallbackFrom[identity] = selected;
+            if (hasSelection && winner.Provider != selected) RecordRouteChange(identity, now);
             selectedProviders[identity] = winner.Provider;
 
             // Release the winner's pause while keeping existing backups held until restoration completes.
