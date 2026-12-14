@@ -20,6 +20,8 @@ public sealed class Configuration : IPluginConfiguration
     public int Version { get; set; } = 3;
     public SyncTheme Theme { get; set; } = SyncTheme.RoseQuartz;
     public bool AutomaticManagement { get; set; }
+    // 0 until first-run setup has run or been skipped for an existing install.
+    public int SetupVersion { get; set; }
     public SyncControlMode ControlMode { get; set; } = SyncControlMode.Interface;
     public bool RestorePausesOnUnload { get; set; }
     public bool KeepFallbackUntilReentry { get; set; } = true;

@@ -121,9 +121,25 @@ public sealed partial class SyncCoordinator
         }
         if (changed) configuration.Save();
         StartupSaved = changed;
+        setupEligible = FirstRunSetup.IsFresh(configuration);
     }
 
     public bool StartupSaved { get; }
+    private readonly bool setupEligible;
+
+    private void RunFirstRunSetup()
+    {
+        if (configuration.SetupVersion >= FirstRunSetup.CurrentVersion
+            || !FirstRunSetup.Apply(configuration, Providers, setupEligible, out var plan)) return;
+        if (plan != null)
+        {
+            duplicatePolicy.ResetSelections();
+            LogAction((SyncProvider?)null, "First-run setup", plan.Message);
+            Plugin.Log.Info("[Setup] {Message}", plan.Message);
+            Plugin.NotifyInfo(plan.Message);
+        }
+        configuration.SaveBackground();
+    }
 
     public void RefreshSoon()
     {
@@ -210,6 +226,7 @@ public sealed partial class SyncCoordinator
             yield return "Combine provider pairs";
         }
         var staged = pairs.ToArray();
+        RunFirstRunSetup();
 
         FinishConnections();
         yield return "Finish connection changes";

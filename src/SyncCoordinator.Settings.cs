@@ -35,6 +35,8 @@ public sealed partial class SyncCoordinator
         pendingReapplications.Clear();
         Plugin.Log.Info("[Management] Automatic management {State}.", enabled ? "enabled" : "disabled");
         configuration.AutomaticManagement = enabled;
+        // An explicit choice ends first-run setup, even if it matches the default.
+        configuration.SetupVersion = FirstRunSetup.CurrentVersion;
         duplicatePolicy.ResetSelections();
         configuration.Save();
         RefreshSoon();

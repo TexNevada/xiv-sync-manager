@@ -35,6 +35,7 @@ SelfHealChecks.Run(Assert);
 PredictionChecks.Run(Assert);
 IpcContractChecks.Run(Assert);
 AgreementChecks.Run(Assert);
+FirstRunChecks.Run(Assert);
 foreach (var restoreOnUnload in new[] { false, true })
 {
     TestEnvironment.Reset();
