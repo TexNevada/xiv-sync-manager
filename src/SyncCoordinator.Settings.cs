@@ -70,7 +70,8 @@ public sealed partial class SyncCoordinator
             var health = Health();
             var slipped = Pairs.Count(p => SimpleStatusReport.HoldFor(p, configuration.OwnedPauses.GetValueOrDefault(p.Key)) == HoldState.Slipped);
             return SimpleStatusReport.Build(configuration.AutomaticManagement, health, slipped, UnstableRoutes,
-                selfTest?.Count(c => c.Result == SelfTestResult.Fail) ?? 0);
+                selfTest?.Count(c => c.Result == SelfTestResult.Fail) ?? 0,
+                Providers.Where(p => !p.Integrations.Pending && p.Integrations.RequiredProblems > 0).Select(p => p.Provider).ToArray());
         }
     }
 

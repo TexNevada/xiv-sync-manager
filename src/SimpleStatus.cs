@@ -21,7 +21,7 @@ internal static class SimpleStatusReport
     }
 
     internal static SimpleStatus Build(bool managementOn, IReadOnlyList<SyncHealth> health,
-        int slippedHolds, int unstableRoutes, int failedSelfTests)
+        int slippedHolds, int unstableRoutes, int failedSelfTests, IReadOnlyList<SyncProvider>? missingHelpers = null)
     {
         var loaded = health.Where(h => h.Adapter != AdapterHealth.NotLoaded).ToArray();
         var broken = loaded.Where(h => h.Adapter == AdapterHealth.Incompatible).ToArray();
@@ -30,6 +30,10 @@ internal static class SimpleStatusReport
         if (broken.Length > 0)
             return new(TrafficLight.Red, $"{Names(broken)} updated and XSM can't talk to it yet",
                 "Everything else keeps working. Use \"Something looks wrong\" to send a report.");
+        var needsHelpers = loaded.Where(h => h.Connected && missingHelpers?.Contains(h.Provider) == true).ToArray();
+        if (needsHelpers.Length > 0)
+            return new(TrafficLight.Red, $"{Names(needsHelpers)} is missing a plugin it needs",
+                "Players on it won't look right until it's installed. Open Settings, Your syncs, and click the red box to see what's missing.");
         if (slippedHolds > 0)
             return new(TrafficLight.Red, $"{Count(slippedHolds, "player")} slipped out of a hold",
                 "XSM is putting them back. If it keeps happening, use \"Something looks wrong\".");
@@ -42,6 +46,10 @@ internal static class SimpleStatusReport
             return new(TrafficLight.Yellow, "Working, with hiccups", "XSM is retrying a few things. No action needed.");
         return new(TrafficLight.Green, "All good", null);
     }
+
+    internal static bool ShowsSyncChoice(ViewLevel level) => level != ViewLevel.Simple;
+    internal static bool ShowsExpertBehaviour(ViewLevel level) => level != ViewLevel.Simple;
+    internal static bool ShowsDiagnostics(ViewLevel level) => level == ViewLevel.Developer;
 
     private static string Names(IEnumerable<SyncHealth> syncs) => string.Join(" and ", syncs.Select(s => s.Provider.DisplayName()));
     private static string Count(int n, string noun) => $"{n} {noun}{(n == 1 ? "" : "s")}";

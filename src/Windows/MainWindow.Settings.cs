@@ -32,7 +32,7 @@ public sealed partial class MainWindow
         var advanced = level != ViewLevel.Simple;
         if (BoldCheckbox("Advanced view", ref advanced))
             plugin.Coordinator.SetViewLevel(advanced ? ViewLevel.Advanced : ViewLevel.Simple);
-        Tooltip("Shows sync priority, per-player sync choice and route details. Simple view keeps everything automatic.");
+        Tooltip("Lets you choose which sync wins, per player or overall, and shows the finer behaviour options. Simple view picks for you.");
         if (level == ViewLevel.Developer)
         {
             ImGui.SameLine();
@@ -42,7 +42,16 @@ public sealed partial class MainWindow
         ImGui.Separator();
         ImGui.Spacing();
 
-        if (advanced)
+        if (!SimpleStatusReport.ShowsSyncChoice(level))
+        {
+            SettingsHeading("Your syncs");
+            ImGui.TextWrapped("XSM picks the best sync for each player on its own. A red or yellow box means a sync is missing a plugin it needs; click it to see what to install.");
+            DrawSyncOverview();
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+        }
+        else
         {
             SettingsHeading("Sync priority");
             ImGui.TextWrapped("Highest first. Used when a character has no preferred sync. The Wi-Fi button connects or disconnects a sync for all paired players.");
@@ -68,6 +77,8 @@ public sealed partial class MainWindow
             }
             ImGui.EndCombo();
         }
+        if (SimpleStatusReport.ShowsExpertBehaviour(level))
+        {
         var showInfo = plugin.Configuration.ShowIntegrationInfo;
         if (BoldCheckbox("Show integration info boxes", ref showInfo))
         {
@@ -83,11 +94,15 @@ public sealed partial class MainWindow
                 plugin.Configuration.Save();
             }
         ImGui.TextWrapped($"Hide the badge when all checked integrations are ready. Default: {(XivSyncManager.Configuration.DefaultHideReadyIntegrationInfo ? "on" : "off")}.");
+        }
         ImGui.Spacing();
         ImGui.Separator();
         ImGui.Spacing();
 
         SettingsHeading("Behaviour");
+        var expert = SimpleStatusReport.ShowsExpertBehaviour(level);
+        if (expert)
+        {
         ImGui.TextUnformatted("Control level");
         var mode = (int)plugin.Configuration.ControlMode;
         ImGui.SetNextItemWidth(220 * ImGuiHelpers.GlobalScale);
@@ -102,6 +117,7 @@ public sealed partial class MainWindow
             plugin.Coordinator.SetKeepFallbackUntilReentry(keepFallback);
         ImGui.TextWrapped("When a sync reconnects, keep the working fallback until the character leaves Nearby and returns. Off switches back to the preferred sync as soon as it is available.");
         ImGui.Spacing();
+        }
         var stabilize = plugin.Configuration.StabilizeUnstableRoutes;
         if (BoldCheckbox("Hold unstable routes", ref stabilize))
         {
@@ -119,6 +135,8 @@ public sealed partial class MainWindow
         }
         ImGui.TextWrapped("Off by default. When enabled, XSM releases only the pauses it applied. Each sync plugin can still change its own state.");
         ImGui.Spacing();
+        if (expert)
+        {
         ImGui.TextUnformatted("Delete stale indexed characters after");
         var retention = Array.IndexOf(RetentionOptions, plugin.Configuration.StaleIndexRetention);
         if (retention < 0) retention = Array.IndexOf(RetentionOptions, IndexRetention.Days30);
@@ -128,10 +146,11 @@ public sealed partial class MainWindow
             plugin.Coordinator.SetStaleIndexRetention(RetentionOptions[retention]);
         ImGui.TextWrapped("Counted from the last time any sync reported the character online. Being nearby alone does not reset it.");
         ImGui.Spacing();
+        }
         ImGui.Separator();
         ImGui.Spacing();
 
-        if (level == ViewLevel.Developer)
+        if (SimpleStatusReport.ShowsDiagnostics(level))
         {
             DrawDiagnostics();
             ImGui.Spacing();

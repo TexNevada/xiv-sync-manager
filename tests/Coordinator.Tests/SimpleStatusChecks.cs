@@ -36,6 +36,17 @@ internal static class SimpleStatusChecks
             && SimpleStatusReport.Build(true, good, 0, 0, 1).Light == TrafficLight.Yellow
             && SimpleStatusReport.Build(true, [Health(SyncProvider.PlayerSync, errors: 1)], 0, 0, 0).Light == TrafficLight.Yellow,
             "Unstable routes, failed self-tests and errors are yellow hiccups");
+        assert(SimpleStatusReport.Build(true, good, 0, 0, 0, [SyncProvider.Snowcloak]) is { Light: TrafficLight.Red } helper
+            && helper.Headline.Contains("Snowcloak") && helper.Headline.Contains("missing"),
+            "A connected sync missing a required plugin turns the light red and is named");
+        assert(SimpleStatusReport.Build(true, [Health(SyncProvider.PlayerSync), Health(SyncProvider.Snowcloak, connected: false)], 0, 0, 0, [SyncProvider.Snowcloak])
+            .Light == TrafficLight.Yellow, "Missing plugins on an offline sync don't outrank the offline notice");
+        assert(!SimpleStatusReport.ShowsSyncChoice(ViewLevel.Simple) && SimpleStatusReport.ShowsSyncChoice(ViewLevel.Advanced)
+            && SimpleStatusReport.ShowsSyncChoice(ViewLevel.Developer), "Simple view hides every sync priority and per-player sync selector");
+        assert(!SimpleStatusReport.ShowsExpertBehaviour(ViewLevel.Simple) && SimpleStatusReport.ShowsExpertBehaviour(ViewLevel.Advanced),
+            "Simple view hides control level, fallback and retention options");
+        assert(!SimpleStatusReport.ShowsDiagnostics(ViewLevel.Advanced) && SimpleStatusReport.ShowsDiagnostics(ViewLevel.Developer),
+            "Diagnostics only appear in Developer view");
 
         PairSnapshot Make(bool held = false, bool own = false) => new() { ManagerFullyHeld = held, OwnPaused = own, Provider = SyncProvider.Snowcloak, Key = "k", Uid = "k", Label = "k", Ident = "k", Permissions = "0", PauseReason = "" };
         var pair = Make();

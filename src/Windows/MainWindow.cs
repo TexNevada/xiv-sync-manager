@@ -151,7 +151,8 @@ public sealed partial class MainWindow : Window, IDisposable
         using (ImRaii.PushFont(UiBuilder.IconFont)) ImGui.TextColored(colour, FontAwesomeIcon.Circle.ToIconString());
         ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
         ImGui.TextColored(colour, status.Headline);
-        if (status.Detail != null) Tooltip(status.Detail);
+        if (status.Detail != null) Tooltip(status.Detail + (status.Light == TrafficLight.Green ? "" : "\nClick to open Settings."));
+        if (status.Light != TrafficLight.Green && ImGui.IsItemClicked()) OpenSettings();
     }
 
     private void HeaderStatusTooltip(ProviderStatus status)
@@ -294,11 +295,32 @@ public sealed partial class MainWindow : Window, IDisposable
         }
     }
 
+    private void DrawSyncOverview()
+    {
+        foreach (var status in plugin.Coordinator.Providers.Where(p => p.Available || p.Connected))
+        {
+            using var id = ImRaii.PushId(status.Provider.ToString());
+            ImGui.AlignTextToFramePadding();
+            var colour = status.Connected ? Palette.GoodText : Palette.BadText;
+            using (ImRaii.PushFont(UiBuilder.IconFont))
+                ImGui.TextColored(colour, (status.Connected ? FontAwesomeIcon.Wifi : FontAwesomeIcon.Unlink).ToIconString());
+            ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
+            ImGui.TextUnformatted(status.Provider.DisplayName());
+            ImGui.SameLine();
+            ImGui.TextDisabled(status.Connected ? "Online" : "Offline");
+            DrawIntegrationBadge(status);
+        }
+        if (!plugin.Coordinator.Providers.Any(p => p.Available || p.Connected))
+            ImGui.TextDisabled("No sync plugins found yet.");
+    }
+
     private void DrawIntegrationBadge(ProviderStatus status)
     {
         var report = status.Integrations;
         var ready = report.RequiredProblems == 0 && report.OptionalProblems == 0 && !report.Incomplete;
-        if (!plugin.Configuration.ShowIntegrationInfo || (plugin.Configuration.HideReadyIntegrationInfo && ready)) return;
+        // Simple view has no other place to surface missing helper plugins, so its boxes are always on.
+        var show = plugin.Configuration.ShowIntegrationInfo || !SimpleStatusReport.ShowsSyncChoice(plugin.Configuration.ViewLevel);
+        if (!show || (plugin.Configuration.HideReadyIntegrationInfo && ready)) return;
         ImGui.SameLine();
         var requiredUnknown = report.Plugins.Any(p => p.Required && p.State == IntegrationState.Unknown);
         var label = report.Pending ? "Fetching data"
@@ -503,16 +525,17 @@ public sealed partial class MainWindow : Window, IDisposable
         var profileWidth = 3 * (frame + ImGui.CalcTextSize("W").X + style.FramePadding.X) + 2 * style.ItemSpacing.X;
         // Character pause, two recovery buttons and room for the error icon.
         var actionsWidth = CharacterPauseWidth + 3 * (frame + style.ItemSpacing.X);
-        var minimumWidth = 150 * scale + profileWidth + 120 * scale + frame + 110 * scale + actionsWidth
+        var choice = SimpleStatusReport.ShowsSyncChoice(plugin.Configuration.ViewLevel);
+        var minimumWidth = 150 * scale + profileWidth + (choice ? 120 * scale : 0) + frame + 110 * scale + actionsWidth
             + 12 * style.CellPadding.X;
         var flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp;
         // Only scroll sideways when the window is genuinely too narrow.
         var scroll = minimumWidth > ImGui.GetContentRegionAvail().X;
         if (scroll) flags |= ImGuiTableFlags.ScrollX;
-        if (!ImGui.BeginTable("Characters", 6, flags, Vector2.Zero, scroll ? minimumWidth : 0)) return;
+        if (!ImGui.BeginTable("Characters", choice ? 6 : 5, flags, Vector2.Zero, scroll ? minimumWidth : 0)) return;
         ImGui.TableSetupColumn("Character", ImGuiTableColumnFlags.WidthStretch, 1.6f);
         ImGui.TableSetupColumn("Profiles", ImGuiTableColumnFlags.WidthFixed, profileWidth);
-        ImGui.TableSetupColumn("Preferred sync", ImGuiTableColumnFlags.WidthStretch, 1.1f);
+        if (choice) ImGui.TableSetupColumn("Preferred sync", ImGuiTableColumnFlags.WidthStretch, 1.1f);
         ImGui.TableSetupColumn("Media", ImGuiTableColumnFlags.WidthFixed, frame);
         ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthStretch, 1.1f);
         ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actionsWidth);
@@ -548,15 +571,10 @@ public sealed partial class MainWindow : Window, IDisposable
         ImGui.TableNextColumn();
         DrawProfiles(character);
 
+        if (SimpleStatusReport.ShowsSyncChoice(plugin.Configuration.ViewLevel))
+        {
         ImGui.TableNextColumn();
         var hasPreference = plugin.Configuration.PreferredProviders.TryGetValue(character.Identity, out var preferred);
-        if (plugin.Configuration.ViewLevel == ViewLevel.Simple)
-        {
-            ImGui.TextDisabled(hasPreference ? preferred.DisplayName() : "Automatic");
-            Tooltip("XSM picks the sync for you. Turn on Advanced view in Settings to choose.");
-        }
-        else
-        {
         ImGui.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##preferred", hasPreference ? preferred.DisplayName() : "Use priority"))
         {
