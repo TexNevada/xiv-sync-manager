@@ -42,6 +42,46 @@ public sealed partial class SyncCoordinator
         RefreshSoon();
     }
 
+    // Panic button: turn XSM off and hand every pause it made or was asked to make back to the syncs.
+    public void PanicRestoreAll()
+    {
+        pendingReapplications.Clear();
+        Plugin.Log.Warning("[Management] Panic restore: management off, releasing {Count} owned pauses.", configuration.OwnedPauses.Count);
+        configuration.AutomaticManagement = false;
+        configuration.SetupVersion = FirstRunSetup.CurrentVersion;
+        configuration.ManualPauses.Clear();
+        configuration.CharacterPauses.Clear();
+        configuration.AutomaticExceptions.Clear();
+        foreach (var owned in configuration.OwnedPauses.Values) owned.RestoreRequested = true;
+        duplicatePolicy.ResetSelections();
+        configuration.Save();
+        RefreshSoon();
+    }
+
+    public HoldState HoldStateFor(PairSnapshot pair)
+    {
+        lock (SyncRoot) return SimpleStatusReport.HoldFor(pair, configuration.OwnedPauses.GetValueOrDefault(pair.Key));
+    }
+
+    public SimpleStatus SimpleStatus(IReadOnlyList<SelfTestCheck>? selfTest = null)
+    {
+        lock (SyncRoot)
+        {
+            var health = Health();
+            var slipped = Pairs.Count(p => SimpleStatusReport.HoldFor(p, configuration.OwnedPauses.GetValueOrDefault(p.Key)) == HoldState.Slipped);
+            return SimpleStatusReport.Build(configuration.AutomaticManagement, health, slipped, UnstableRoutes,
+                selfTest?.Count(c => c.Result == SelfTestResult.Fail) ?? 0,
+                Providers.Where(p => !p.Integrations.Pending && p.Integrations.RequiredProblems > 0).Select(p => p.Provider).ToArray());
+        }
+    }
+
+    public void SetViewLevel(ViewLevel level)
+    {
+        if (!System.Enum.IsDefined(level) || configuration.ViewLevel == level) return;
+        configuration.ViewLevel = level;
+        configuration.Save();
+    }
+
     public void SetControlMode(SyncControlMode mode)
     {
         if (configuration.ControlMode == mode) return;

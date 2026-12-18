@@ -19,6 +19,7 @@
     <Compile Include="../../src/SectionStabilizer.cs" Link="SectionStabilizer.cs" />
     <Compile Include="../../src/SelfTest.cs" Link="SelfTest.cs" />
     <Compile Include="../../src/HealthReport.cs" Link="HealthReport.cs" />
+    <Compile Include="../../src/SimpleStatus.cs" Link="SimpleStatus.cs" />
     <Compile Include="../../src/Configuration.cs" Link="Configuration.cs" />
     <Compile Include="../../src/ConfigurationSaveQueue.cs" Link="ConfigurationSaveQueue.cs" />
     <Compile Include="../../src/PerformanceDiagnostics.cs" Link="PerformanceDiagnostics.cs" />
